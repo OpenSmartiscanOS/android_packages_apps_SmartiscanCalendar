@@ -44,10 +44,12 @@ internal data class EventDraft(
     val description: String = "",
     val recurrenceRule: String? = null,
     val remindersMinutes: List<Int> = emptyList(),
+    val syncId: String? = null,
 )
 
 internal class CalendarRepository(context: Context) {
-    private val resolver: ContentResolver = context.applicationContext.contentResolver
+    private val appContext = context.applicationContext
+    private val resolver: ContentResolver = appContext.contentResolver
 
     fun listCalendars(): List<CalendarInfo> = resolver.query(
         CalendarContract.Calendars.CONTENT_URI,
@@ -154,6 +156,7 @@ internal class CalendarRepository(context: Context) {
         val eventId = ContentUris.parseId(eventUri)
         try {
             insertReminders(eventId, draft.remindersMinutes)
+            CalendarReminderScheduler.schedule(appContext, eventId, draft.beginMillis, draft.title, draft.remindersMinutes)
         } catch (failure: Throwable) {
             deleteEvent(eventId)
             throw failure
@@ -170,12 +173,63 @@ internal class CalendarRepository(context: Context) {
         resolver.delete(CalendarContract.Reminders.CONTENT_URI,
             CalendarContract.Reminders.EVENT_ID + " = ?", arrayOf(eventId.toString()))
         insertReminders(eventId, draft.remindersMinutes)
+        CalendarReminderScheduler.schedule(appContext, eventId, draft.beginMillis, draft.title, draft.remindersMinutes)
         return changed
     }
 
     fun deleteEvent(eventId: Long): Int = resolver.delete(
         ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, eventId), null, null,
     )
+
+    fun remindersForEvent(eventId: Long): List<Int> = resolver.query(
+        CalendarContract.Reminders.CONTENT_URI,
+        arrayOf(CalendarContract.Reminders.MINUTES),
+        CalendarContract.Reminders.EVENT_ID + " = ?", arrayOf(eventId.toString()), null,
+    )?.use { cursor -> buildList { while (cursor.moveToNext()) add(cursor.getInt(0)) } } ?: emptyList()
+
+    fun searchEvents(query: String, limit: Int = 200): List<EventRecord> {
+        val needle = query.trim()
+        if (needle.isEmpty()) return emptyList()
+        val projection = arrayOf(CalendarContract.Events._ID, CalendarContract.Events.CALENDAR_ID,
+            CalendarContract.Events.TITLE, CalendarContract.Events.DTSTART, CalendarContract.Events.DTEND,
+            CalendarContract.Events.ALL_DAY, CalendarContract.Events.EVENT_COLOR, CalendarContract.Events.EVENT_LOCATION,
+            CalendarContract.Events.DESCRIPTION, CalendarContract.Events.EVENT_TIMEZONE, CalendarContract.Events.RRULE)
+        return resolver.query(CalendarContract.Events.CONTENT_URI, projection,
+            CalendarContract.Events.TITLE + " LIKE ? OR " + CalendarContract.Events.DESCRIPTION + " LIKE ?",
+            arrayOf("%$needle%", "%$needle%"), CalendarContract.Events.DTSTART + " ASC")?.use { c ->
+            buildList { while (c.moveToNext() && size < limit) add(c.toEventRecord()) }
+        } ?: emptyList()
+    }
+
+    fun ensureSpecialCalendar(name: String, type: String, displayName: String, color: Int): Long {
+        resolver.query(CalendarContract.Calendars.CONTENT_URI, arrayOf(CalendarContract.Calendars._ID),
+            CalendarContract.Calendars.ACCOUNT_TYPE + " = ? AND " + CalendarContract.Calendars.ACCOUNT_NAME + " = ?",
+            arrayOf(type, name), null)?.use { if (it.moveToFirst()) return it.getLong(0) }
+        val values = ContentValues().apply {
+            put(CalendarContract.Calendars.ACCOUNT_NAME, name)
+            put(CalendarContract.Calendars.ACCOUNT_TYPE, type)
+            put(CalendarContract.Calendars.NAME, displayName)
+            put(CalendarContract.Calendars.CALENDAR_DISPLAY_NAME, displayName)
+            put(CalendarContract.Calendars.CALENDAR_COLOR, color)
+            put(CalendarContract.Calendars.CALENDAR_ACCESS_LEVEL, CalendarContract.Calendars.CAL_ACCESS_OWNER)
+            put(CalendarContract.Calendars.OWNER_ACCOUNT, name)
+            put(CalendarContract.Calendars.VISIBLE, 1)
+            put(CalendarContract.Calendars.SYNC_EVENTS, 0)
+            put(CalendarContract.Calendars.CALENDAR_TIME_ZONE, ZoneId.systemDefault().id)
+        }
+        val uri = CalendarContract.Calendars.CONTENT_URI.buildUpon()
+            .appendQueryParameter(CalendarContract.CALLER_IS_SYNCADAPTER, "true")
+            .appendQueryParameter(CalendarContract.Calendars.ACCOUNT_NAME, name)
+            .appendQueryParameter(CalendarContract.Calendars.ACCOUNT_TYPE, type).build()
+        return ContentUris.parseId(resolver.insert(uri, values) ?: error("CalendarProvider refused special calendar"))
+    }
+
+    fun upsertEvent(draft: EventDraft): Long {
+        val sync = draft.syncId ?: return insertEvent(draft)
+        val existing = resolver.query(CalendarContract.Events.CONTENT_URI, arrayOf(CalendarContract.Events._ID),
+            CalendarContract.Events._SYNC_ID + " = ?", arrayOf(sync), null)?.use { if (it.moveToFirst()) it.getLong(0) else null }
+        return if (existing == null) insertEvent(draft) else { updateEvent(existing, draft); existing }
+    }
 
     private fun insertReminders(eventId: Long, minutes: List<Int>) {
         minutes.forEach { value ->
@@ -209,6 +263,7 @@ internal class CalendarRepository(context: Context) {
         put(CalendarContract.Events.DESCRIPTION, description)
         put(CalendarContract.Events.RRULE, recurrenceRule)
         put(CalendarContract.Events.HAS_ALARM, if (remindersMinutes.isEmpty()) 0 else 1)
+        syncId?.let { put(CalendarContract.Events._SYNC_ID, it) }
     }
 
     private fun Cursor.toCalendarInfo() = CalendarInfo(
