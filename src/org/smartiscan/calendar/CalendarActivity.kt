@@ -19,6 +19,7 @@ import org.smartiscan.ui.widget.TitleBar
 class CalendarActivity : Activity() {
     private val themes by lazy { ThemeManager.from(this) }
     private val listener = ThemeManager.ThemeListener { render() }
+    private val repository by lazy { CalendarRepository(this) }
     private var selected = LocalDate.now()
 
     override fun onCreate(state: Bundle?) {
@@ -68,7 +69,9 @@ class CalendarActivity : Activity() {
             render()
         })
         val lunar = lunarDate(selected)
+        val eventCount = runCatching { repository.eventsForDay(selected).size }.getOrDefault(0)
         val summary = listOfNotNull(lunar?.yearName?.plus("年"), lunar?.monthName, lunar?.dayName)
+            .plus(if (eventCount == 0) null else "$eventCount 个日程")
             .joinToString(" ")
         root.addView(label(summary, 30f), MATCH_PARENT, Design.px(this, 120f))
         root.addView(label("今天", 36f).apply {
