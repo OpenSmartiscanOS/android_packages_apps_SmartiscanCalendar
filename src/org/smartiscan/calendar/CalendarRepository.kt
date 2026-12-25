@@ -82,16 +82,19 @@ internal class CalendarRepository(context: Context) {
             put(CalendarContract.Calendars.ACCOUNT_TYPE, LOCAL_ACCOUNT_TYPE)
             put(CalendarContract.Calendars.NAME, LOCAL_CALENDAR_NAME)
             put(CalendarContract.Calendars.CALENDAR_DISPLAY_NAME, LOCAL_CALENDAR_NAME)
-            put(CalendarContract.Calendars.CALENDAR_COLOR, 0xff527beb.toInt())
-            put(CalendarContract.Calendars.CALENDAR_ACCESS_LEVEL, CalendarContract.Calendars.CAL_ACCESS_OWNER)
             put(CalendarContract.Calendars.OWNER_ACCOUNT, LOCAL_ACCOUNT_NAME)
             put(CalendarContract.Calendars.VISIBLE, 1)
-            put(CalendarContract.Calendars.SYNC_EVENTS, 1)
+            put(CalendarContract.Calendars.SYNC_EVENTS, 0)
             put(CalendarContract.Calendars.CALENDAR_TIME_ZONE, ZoneId.systemDefault().id)
         }
-        val uri = resolver.insert(CalendarContract.Calendars.CONTENT_URI, values)
+        val uri = CalendarContract.Calendars.CONTENT_URI.buildUpon()
+            .appendQueryParameter(CalendarContract.CALLER_IS_SYNCADAPTER, "true")
+            .appendQueryParameter(CalendarContract.Calendars.ACCOUNT_NAME, LOCAL_ACCOUNT_NAME)
+            .appendQueryParameter(CalendarContract.Calendars.ACCOUNT_TYPE, LOCAL_ACCOUNT_TYPE)
+            .build()
+        val inserted = resolver.insert(uri, values)
             ?: error("CalendarProvider refused local calendar creation")
-        return ContentUris.parseId(uri)
+        return ContentUris.parseId(inserted)
     }
 
     fun eventsForDay(date: LocalDate, zone: ZoneId = ZoneId.systemDefault()): List<EventRecord> {

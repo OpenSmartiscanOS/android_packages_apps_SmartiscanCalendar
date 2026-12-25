@@ -11,7 +11,6 @@ import java.time.LocalDate
 import org.smartiscan.sdk.theme.ThemeManager
 import org.smartiscan.ui.Design
 import org.smartiscan.ui.Fonts
-import org.smartiscan.ui.SolarCalendar
 
 internal class MonthGrid(context: Context, selected: LocalDate, choose: (LocalDate) -> Unit) : LinearLayout(context) {
     private val theme = ThemeManager.from(context)
@@ -51,7 +50,7 @@ internal class MonthGrid(context: Context, selected: LocalDate, choose: (LocalDa
                 val active = date == selected
                 val current = date.month == selected.month
                 val lunar = lunarDate(date)
-                val subtitle = SolarCalendar.getSolarTerm(date) ?: lunar?.let {
+                val subtitle = lunar?.let {
                     if (it.day == 1) it.monthName else it.dayName
                 }.orEmpty()
                 val marker = when (HolidayData.type(date)) { 1 -> "休"; 2 -> "班"; else -> "" }
