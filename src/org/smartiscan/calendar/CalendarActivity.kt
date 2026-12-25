@@ -13,7 +13,6 @@ import java.util.Calendar
 import org.smartiscan.sdk.theme.ThemeManager
 import org.smartiscan.ui.Design
 import org.smartiscan.ui.PageBackground
-import org.smartiscan.ui.SolarCalendar
 import org.smartiscan.ui.widget.LunarDate
 import org.smartiscan.ui.widget.TitleBar
 
@@ -69,9 +68,8 @@ class CalendarActivity : Activity() {
             render()
         })
         val lunar = lunarDate(selected)
-        val summary = listOfNotNull(lunar?.monthName, lunar?.dayName, SolarCalendar.getSolarTerm(selected),
-            lunar?.yearName?.plus("年"), SolarCalendar.getMonthName(selected)?.plus("月"),
-            SolarCalendar.getDayName(selected) + "日").joinToString(" ")
+        val summary = listOfNotNull(lunar?.yearName?.plus("年"), lunar?.monthName, lunar?.dayName)
+            .joinToString(" ")
         root.addView(label(summary, 30f), MATCH_PARENT, Design.px(this, 120f))
         root.addView(label("今天", 36f).apply {
             setOnClickListener { selected = LocalDate.now(); render() }
