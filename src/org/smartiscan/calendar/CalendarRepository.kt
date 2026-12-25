@@ -67,21 +67,34 @@ internal class CalendarRepository(context: Context) {
         buildList { while (cursor.moveToNext()) add(cursor.toCalendarInfo()) }
     } ?: emptyList()
 
-    fun ensureDefaultCalendar(): Long? {
-        listCalendars().firstOrNull()?.let { return it.id }
+    fun ensureDefaultCalendar(): Long {
+        listCalendars().firstOrNull { it.writable }?.let { return it.id }
         return ensureLocalCalendar()
     }
 
     fun ensureLocalCalendar(): Long {
         val existing = resolver.query(
             CalendarContract.Calendars.CONTENT_URI,
-            arrayOf(CalendarContract.Calendars._ID),
+            arrayOf(CalendarContract.Calendars._ID, CalendarContract.Calendars.VISIBLE),
             CalendarContract.Calendars.ACCOUNT_TYPE + " = ? AND " +
                 CalendarContract.Calendars.ACCOUNT_NAME + " = ?",
             arrayOf(LOCAL_ACCOUNT_TYPE, LOCAL_ACCOUNT_NAME),
             null,
-        )?.use { if (it.moveToFirst()) it.getLong(0) else null }
-        if (existing != null) return existing
+        )?.use { if (it.moveToFirst()) it.getLong(0) to (it.getInt(1) != 0) else null }
+        if (existing != null) {
+            if (!existing.second) {
+                val restored = ContentValues().apply {
+                    put(CalendarContract.Calendars.VISIBLE, 1)
+                    put(CalendarContract.Calendars.CALENDAR_ACCESS_LEVEL, CalendarContract.Calendars.CAL_ACCESS_OWNER)
+                    put(CalendarContract.Calendars.CALENDAR_TIME_ZONE, ZoneId.systemDefault().id)
+                }
+                resolver.update(
+                    ContentUris.withAppendedId(CalendarContract.Calendars.CONTENT_URI, existing.first),
+                    restored, null, null,
+                )
+            }
+            return existing.first
+        }
         val values = ContentValues().apply {
             put(CalendarContract.Calendars.ACCOUNT_NAME, LOCAL_ACCOUNT_NAME)
             put(CalendarContract.Calendars.ACCOUNT_TYPE, LOCAL_ACCOUNT_TYPE)
