@@ -1,0 +1,16 @@
+package {
+    default_applicable_licenses: ["Android-Apache-2.0"],
+}
+
+android_app {
+    name: "SmartiscanCalendar",
+    srcs: ["src/**/*.kt"],
+    sdk_version: "current",
+    min_sdk_version: "36",
+    libs: ["org.smartiscan.ui.stubs", "org.smartiscan.sdk.stubs"],
+    uses_libs: ["org.smartiscan.ui", "org.smartiscan.sdk"],
+    system_ext_specific: true,
+    certificate: "platform",
+    overrides: ["Etar"],
+    optimize: { enabled: false },
+}

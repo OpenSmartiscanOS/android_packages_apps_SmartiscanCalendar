@@ -1,0 +1,18 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.smartiscan.calendar">
+    <permission android:name="org.smartiscan.permission.READ_HOLIDAYS" android:protectionLevel="signature|privileged" />
+    <uses-permission android:name="android.permission.READ_CALENDAR" />
+    <uses-permission android:name="android.permission.WRITE_CALENDAR" />
+    <application android:allowBackup="false" android:theme="@android:style/Theme.Material.Light.NoActionBar" android:label="@string/app_name" android:icon="@drawable/ic_calendar">
+        <uses-library android:name="org.smartiscan.ui" />
+        <uses-library android:name="org.smartiscan.sdk" />
+        <activity android:name=".CalendarActivity" android:exported="true" android:screenOrientation="portrait">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.APP_CALENDAR" />
+            </intent-filter>
+        </activity>
+        <provider android:name=".HolidaysProvider" android:authorities="org.smartiscan.calendar.holidays"
+            android:exported="true" android:directBootAware="true" android:permission="org.smartiscan.permission.READ_HOLIDAYS" />
+    </application>
+</manifest>
