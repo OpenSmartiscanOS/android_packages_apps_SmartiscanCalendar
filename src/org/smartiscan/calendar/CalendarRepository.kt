@@ -67,6 +67,11 @@ internal class CalendarRepository(context: Context) {
         buildList { while (cursor.moveToNext()) add(cursor.toCalendarInfo()) }
     } ?: emptyList()
 
+    fun ensureDefaultCalendar(): Long? {
+        listCalendars().firstOrNull()?.let { return it.id }
+        return ensureLocalCalendar()
+    }
+
     fun ensureLocalCalendar(): Long {
         val existing = resolver.query(
             CalendarContract.Calendars.CONTENT_URI,

@@ -10,6 +10,7 @@ import android.widget.TextView
 import android.util.TypedValue
 import java.time.LocalDate
 import java.util.Calendar
+import java.util.concurrent.Executors
 import org.smartiscan.sdk.theme.ThemeManager
 import org.smartiscan.ui.Design
 import org.smartiscan.ui.PageBackground
@@ -20,7 +21,10 @@ class CalendarActivity : Activity() {
     private val themes by lazy { ThemeManager.from(this) }
     private val listener = ThemeManager.ThemeListener { render() }
     private val repository by lazy { CalendarRepository(this) }
+    private val calendarExecutor = Executors.newSingleThreadExecutor()
     private var selected = LocalDate.now()
+    private var eventCount = 0
+    private var loadGeneration = 0
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
@@ -35,11 +39,18 @@ class CalendarActivity : Activity() {
         super.onStart()
         themes.addListener(mainExecutor, listener)
         render()
+        refreshCalendarData()
     }
 
     override fun onStop() {
+        loadGeneration++
         themes.removeListener(listener)
         super.onStop()
+    }
+
+    override fun onDestroy() {
+        calendarExecutor.shutdownNow()
+        super.onDestroy()
     }
 
     override fun onSaveInstanceState(state: Bundle) {
@@ -65,17 +76,15 @@ class CalendarActivity : Activity() {
         }
         root.addView(bar, MATCH_PARENT, Design.px(this, 120f))
         root.addView(MonthGrid(this, selected) { date ->
-            selected = date
-            render()
+            selectDate(date)
         })
         val lunar = lunarDate(selected)
-        val eventCount = runCatching { repository.eventsForDay(selected).size }.getOrDefault(0)
         val summary = listOfNotNull(lunar?.yearName?.plus("年"), lunar?.monthName, lunar?.dayName)
             .plus(if (eventCount == 0) null else "$eventCount 个日程")
             .joinToString(" ")
         root.addView(label(summary, 30f), MATCH_PARENT, Design.px(this, 120f))
         root.addView(label("今天", 36f).apply {
-            setOnClickListener { selected = LocalDate.now(); render() }
+            setOnClickListener { selectDate(LocalDate.now()) }
         }, MATCH_PARENT, Design.px(this, 120f))
         setContentView(root)
     }
@@ -90,8 +99,32 @@ class CalendarActivity : Activity() {
     private fun move(months: Long) {
         val next = selected.plusMonths(months)
         if (next.year in 1900..2050) {
-            selected = next
-            render()
+            selectDate(next)
+        }
+    }
+
+    private fun selectDate(date: LocalDate) {
+        if (selected == date) return
+        selected = date
+        eventCount = 0
+        render()
+        refreshCalendarData()
+    }
+
+    private fun refreshCalendarData() {
+        val date = selected
+        val generation = ++loadGeneration
+        calendarExecutor.execute {
+            val count = runCatching {
+                repository.ensureDefaultCalendar()
+                repository.eventsForDay(date).size
+            }.getOrDefault(0)
+            mainExecutor.execute {
+                if (generation == loadGeneration && date == selected && !isFinishing && !isDestroyed) {
+                    eventCount = count
+                    render()
+                }
+            }
         }
     }
 }
