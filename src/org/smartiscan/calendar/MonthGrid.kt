@@ -52,7 +52,7 @@ internal class MonthGrid(context: Context, selected: LocalDate, weekStart: Local
         return true
     }
     init {
-        orientation=VERTICAL; setBackgroundColor(0xfffbfbfb.toInt()); setPadding(px(30),0,px(30),px(31))
+        orientation=VERTICAL; setBackgroundColor(0xfffbfbfb.toInt()); setPadding(px(30),0,px(30),px(32))
         val now=LocalDate.now(zone)
         val first=selected.withDayOfMonth(1)
         val offset=(first.dayOfWeek.value-firstDay.value+7)%7
@@ -68,6 +68,7 @@ internal class MonthGrid(context: Context, selected: LocalDate, weekStart: Local
             while(day<last && event.occursOn(day,zone)) { marked+=day; day=day.plusDays(1) }
         }
         for(row in -1 until rows) {
+            if(row==0) addView(View(context),LayoutParams.MATCH_PARENT,px(1))
             val strip=LinearLayout(context)
             addView(strip,LayoutParams.MATCH_PARENT,px(if(row<0)80 else 147))
             for(col in 0..6) {
@@ -91,7 +92,12 @@ internal class MonthGrid(context: Context, selected: LocalDate, weekStart: Local
                     setPadding(0,0,0,0); contentDescription=date.toString()+" 周"+"一二三四五六日"[date.dayOfWeek.value-1]+" "+subtitle+marker+if(date==now) " 今天" else ""; isSelected=active
                     fun add(v:View,x:Int,y:Int,w:Int,h:Int)=addView(v,FrameLayout.LayoutParams(px(w),px(h)).apply { leftMargin=px(x); topMargin=px(y) })
                     if(marker!="") add(label(marker,21f,if(active)Color.WHITE else if(marker=="休")rest else work),6,5,34,34)
-                    if(date in marked) add(label("●",20f,if(active)Color.WHITE else Color.RED),108,5,32,32)
+                    if(date in marked) {
+                        val image=theme.getDrawable(if(active) "app.calendar.event_dot_focused" else "app.calendar.event_dot")
+                        val dot=if(image!=null) ImageView(context).apply { setImageDrawable(image) }
+                            else label("●",16f,if(active)Color.WHITE else Color.RED)
+                        add(dot,115,12,18,18)
+                    }
                     add(label(date.dayOfMonth.toString(),48f,if(active)Color.WHITE else if(current)ink else faded).apply { paint.isFakeBoldText=active },0,41,146,63)
                     add(label(subtitle,20f,if(active)Color.WHITE else if(current)lunarInk else faded),0,104,146,34)
                     if(date.year in 1900..2050) setOnClickListener { choose(date) }

@@ -2,84 +2,145 @@ package org.smartiscan.calendar
 
 import android.content.Context
 import android.graphics.*
+import android.graphics.drawable.GradientDrawable
+import android.text.TextUtils
 import android.util.TypedValue
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.widget.*
 import java.time.*
+import org.smartiscan.sdk.theme.ThemeManager
 import org.smartiscan.ui.Design
 
-internal class CalendarDayTimeline(context: Context, date: LocalDate, events: List<EventRecord>, zone:ZoneId, onEvent: (EventRecord) -> Unit) : LinearLayout(context) {
-    private fun px(n:Int)=Design.px(context,n.toFloat())
-    private data class Slot(val event:EventRecord,val start:Int,val end:Int,var column:Int=0)
-    init {
-        orientation=VERTICAL; setBackgroundColor(0xfff8f8f8.toInt())
-        val all=events.filter { it.allDay }
-        val header=LinearLayout(context)
-        header.addView(TextView(context).apply { text="全天"; gravity=17; setTextSize(TypedValue.COMPLEX_UNIT_PX,px(30).toFloat()); setTextColor(0xffaaaaaa.toInt()) },px(170),px(108))
-        for(item in all) header.addView(TextView(context).apply { text=item.title; setOnClickListener { onEvent(item) } },LayoutParams(0,px(108),1f))
-        addView(header)
-        fun minute(time:Long):Int {
-            val local=time.inZone(zone)
-            return when { local.toLocalDate()<date -> 0; local.toLocalDate()>date -> 1440; else -> local.hour*60+local.minute }
+internal class CalendarDayTimeline(context: Context, private val date: LocalDate, events: List<EventRecord>,
+    private val zone: ZoneId, weather: String?, private val onEvent: (EventRecord) -> Unit) : LinearLayout(context) {
+    private val theme = ThemeManager.from(context)
+    private fun px(n: Int) = Design.px(context, n.toFloat())
+    private fun title(value: String, color: Int) = TextView(context).apply {
+        text = value
+        setTextSize(TypedValue.COMPLEX_UNIT_PX, Design.textPx(context, 30f))
+        setTextColor(color)
+        gravity = Gravity.CENTER_VERTICAL
+        includeFontPadding = false
+        paint.isFakeBoldText = true
+        isSingleLine = true
+        ellipsize = TextUtils.TruncateAt.END
+    }
+    private fun card(item: EventRecord) = title(item.title, CalendarInk.forColor(item.color).text).apply {
+        setOnClickListener { onEvent(item) }
+    }
+    private fun header(all: List<EventRecord>, weather: String?): View {
+        val rows = LinearLayout(context).apply { orientation = VERTICAL }
+        weather?.let { rows.addView(title(it, Color.GRAY).apply { setPadding(px(18),0,0,0) }, MATCH_PARENT, px(91)) }
+        for (item in all) {
+            rows.addView(card(item).apply {
+                background = CalendarInk.forColor(item.color).card(context, true)
+                setPadding(px(18), 0, px(12), 0)
+            }, LayoutParams(MATCH_PARENT, px(86)).apply { bottomMargin = px(5) })
         }
-        val slots=events.filterNot { it.allDay }.map { e->
-            val start=minute(e.beginMillis); Slot(e,start,minOf(1440,maxOf(start+15,minute(e.endMillis))))
-        }.sortedBy { it.start }
-        // ScrollView measures its child with UNSPECIFIED height. Keep the entire day
-        // measurable even when there are no child event views.
-        val grid=object:FrameLayout(context) {
-            override fun onMeasure(w:Int,h:Int) {
-                super.onMeasure(w,MeasureSpec.makeMeasureSpec(px(24*160+72),MeasureSpec.EXACTLY))
-            }
-            private val halfHour=DashPathEffect(floatArrayOf(px(6).toFloat(),px(8).toFloat()),0f)
-            private val paint=Paint(Paint.ANTI_ALIAS_FLAG)
-            init { setWillNotDraw(false) }
-            override fun onDraw(canvas:Canvas) {
-                super.onDraw(canvas)
-                for(i in 0..47) {
-                    val y=px(i*80+36).toFloat()
-                    paint.color=0xffdedede.toInt()
-                    paint.pathEffect=if(i%2==1) halfHour else null
-                    canvas.drawLine(px(200).toFloat(),y,width.toFloat(),y,paint)
-                    if(i%2==0) {
-                        val hour=i/2
-                        paint.color=0xff999999.toInt(); paint.textSize=px(29).toFloat(); paint.textAlign=Paint.Align.RIGHT
-                        canvas.drawText(((hour+11)%12+1).toString()+":00",px(103).toFloat(),y+px(10),paint)
-                        paint.textSize=px(16).toFloat()
-                        canvas.drawText(if(hour<12) "上午" else "下午",px(136).toFloat(),y+px(2),paint)
-                    }
+        return FrameLayout(context).apply {
+            setBackgroundColor(0xfffcfcfc.toInt())
+            addView(title("全天", 0xffababab.toInt()).apply { gravity = Gravity.CENTER },
+                FrameLayout.LayoutParams(px(150),px(96)).apply { leftMargin = px(24) })
+            addView(ScrollView(context).apply { addView(rows) }, FrameLayout.LayoutParams(MATCH_PARENT,px(91)).apply {
+                setMargins(px(172), px(5), px(5), 0)
+            })
+            addView(View(context).apply {
+                background = theme.getDrawable("app.calendar.day_view_allday_header") ?: GradientDrawable().apply {
+                    colors = intArrayOf(0xffeeeeee.toInt(),0xfffdfdfd.toInt(),0xffdddddd.toInt())
                 }
-            }
-            override fun dispatchDraw(canvas:Canvas) {
-                super.dispatchDraw(canvas)
-                if(date==LocalDate.now(zone)) {
-                    val y=px(36+minute(System.currentTimeMillis())*160/60).toFloat()
-                    paint.color=0xffda5c5c.toInt(); canvas.drawCircle(px(170).toFloat(),y,px(7).toFloat(),paint)
-                    canvas.drawRect(px(170).toFloat(),y,width.toFloat(),y+px(2),paint); postInvalidateDelayed(60000)
-                }
-            }
+            }, FrameLayout.LayoutParams(MATCH_PARENT,px(32),Gravity.BOTTOM))
+            for (y in listOf(109,116)) addView(View(context).apply { setBackgroundColor(0xffdddddd.toInt()) },
+                FrameLayout.LayoutParams(px(44),px(2),Gravity.CENTER_HORIZONTAL).apply { topMargin = px(y) })
         }
-        var index=0
-        while(index<slots.size) {
-            val first=index; var limit=slots[index].end; val ends=mutableListOf<Int>()
-            while(index<slots.size && slots[index].start<limit) {
-                val s=slots[index++]; limit=maxOf(limit,s.end)
-                val free=ends.indexOfFirst { it<=s.start }
-                if(free<0) { s.column=ends.size; ends.add(s.end) } else { s.column=free; ends[free]=s.end }
-            }
-            val w=844/ends.size
-            for(i in first until index) {
-                val s=slots[i]
-                grid.addView(TextView(context).apply {
-                    text=s.event.title; setTextSize(TypedValue.COMPLEX_UNIT_PX,px(28).toFloat()); setBackgroundColor(s.event.color ?: Color.LTGRAY)
-                    setOnClickListener { onEvent(s.event) }
-                }, FrameLayout.LayoutParams(px(maxOf(1,w-3)),px((s.end-s.start)*160/60)).apply {
-                    leftMargin=px(170+w*s.column); topMargin=px(36+s.start*160/60)
+    }
+
+    private fun yAt(minute: Int) = px(36 + minute * 160 / 60)
+    private inner class Grid(context: Context, slots: List<DaySlot>) : FrameLayout(context) {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.RIGHT }
+        private val dashed = DashPathEffect(floatArrayOf(px(6).toFloat(),px(8).toFloat()),0f)
+        private val line = theme.getDrawable("app.calendar.day_view_timeline")
+        private val red = theme.getColor("app.calendar.day_view_timeline_color",0xffda5c5c.toInt())
+        private val fills = slots.map { CalendarInk.forColor(it.event.color).card(context, true) }
+        init {
+            setWillNotDraw(false)
+            for (slot in slots) {
+                val left = 172 + 849 * slot.column / slot.columns
+                val right = 172 + 849 * (slot.column + 1) / slot.columns
+                val top = yAt(slot.start) + px(2)
+                val height = maxOf(px(36), yAt(slot.end) - px(3) - top)
+                addView(card(slot.event).apply {
+                    gravity = Gravity.TOP
+                    setPadding(px(18), minOf(px(15), maxOf(0, (height - px(36)) / 2)), px(8), 0)
+                }, FrameLayout.LayoutParams(maxOf(1,px(right - left - 6)), height).apply {
+                    leftMargin = px(left)
+                    topMargin = minOf(top, yAt(1440) - height)
                 })
             }
         }
-        val scroll=ScrollView(context)
-        scroll.addView(grid,LayoutParams.MATCH_PARENT,px(24*160+72)); addView(scroll,LayoutParams.MATCH_PARENT,px(1708))
-        val hour=if(slots.isEmpty() || date==LocalDate.now(zone)) LocalTime.now(zone).hour else slots.first().start/60
-        scroll.post { scroll.scrollTo(0,px(maxOf(0,hour-6)*160)) }
+        override fun onMeasure(w: Int, h: Int) {
+            super.onMeasure(w, MeasureSpec.makeMeasureSpec(yAt(1440) + px(117), MeasureSpec.EXACTLY))
+        }
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            for (i in 0..47) {
+                val y = yAt(i * 30).toFloat()
+                paint.color = 0xffdedede.toInt()
+                paint.pathEffect = if (i % 2 == 1) dashed else null
+                canvas.drawLine(px(201).toFloat(),y,width.toFloat(),y,paint)
+                if (i % 2 == 0) {
+                    val hour = i / 2
+                    paint.color = 0xffababab.toInt()
+                    paint.textSize = px(30).toFloat()
+                    paint.isFakeBoldText = true
+                    canvas.drawText(((hour + 11) % 12 + 1).toString() + ":00",px(99).toFloat(),y + px(8),paint)
+                    paint.textSize = px(15).toFloat()
+                    paint.isFakeBoldText = false
+                    canvas.drawText(if (hour < 12) "上午" else "下午",px(132).toFloat(),y - px(2),paint)
+                }
+            }
+            // A11 extends the fill to the right edge but lays titles out in separate columns.
+            fills.forEachIndexed { i, fill ->
+                val child = getChildAt(i)
+                fill.setBounds(child.left, child.top, width - px(5), child.bottom)
+                fill.draw(canvas)
+            }
+        }
+        override fun dispatchDraw(canvas: Canvas) {
+            super.dispatchDraw(canvas)
+            val now = ZonedDateTime.now(zone)
+            if (date != now.toLocalDate()) return
+            val y = yAt(now.hour * 60 + now.minute)
+            if (line != null) {
+                line.setBounds(px(151), y - px(9), width, y + px(9))
+                line.draw(canvas)
+            } else {
+                paint.color = red
+                paint.pathEffect = null
+                canvas.drawCircle(px(159).toFloat(),y.toFloat(),px(7).toFloat(),paint)
+                canvas.drawRect(px(159).toFloat(),y.toFloat(),width.toFloat(),(y + px(2)).toFloat(),paint)
+            }
+            postInvalidateDelayed(60000L - System.currentTimeMillis() % 60000L)
+        }
+    }
+    init {
+        orientation = VERTICAL
+        background = GradientDrawable().apply {
+            setColor(0xfff5f5f5.toInt())
+            setStroke(px(2),0xffdddddd.toInt())
+        }
+        setPadding(px(1),px(2),px(1),px(2))
+        addView(header(events.filter { it.allDay }, weather), MATCH_PARENT, px(128))
+        val scroll = ScrollView(context).apply {
+            addView(Grid(context, daySlots(events,date,zone)))
+            isVerticalScrollBarEnabled = false
+            isVerticalFadingEdgeEnabled = false
+        }
+        addView(scroll, LayoutParams(MATCH_PARENT,0,1f))
+        scroll.post {
+            val first = (LocalTime.now(zone).hour - 1).coerceIn(0,14)
+            scroll.scrollTo(0, if (first == 0) 0 else yAt(first * 60) + px(33))
+        }
     }
 }
