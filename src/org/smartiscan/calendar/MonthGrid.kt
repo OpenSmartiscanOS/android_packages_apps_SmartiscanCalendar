@@ -4,75 +4,99 @@ import android.content.Context
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.util.TypedValue
-import android.view.Gravity
-import android.widget.LinearLayout
-import android.widget.TextView
-import java.time.LocalDate
+import android.view.*
+import android.widget.*
+import java.time.*
 import org.smartiscan.sdk.theme.ThemeManager
 import org.smartiscan.ui.Design
 import org.smartiscan.ui.Fonts
+import org.smartiscan.ui.SolarCalendar
+import org.smartiscan.ui.widget.LunarDate
 
-internal class MonthGrid(context: Context, selected: LocalDate, choose: (LocalDate) -> Unit) : LinearLayout(context) {
+internal fun festival(date:LocalDate,lunar:LunarDate?):String? {
+    val solar=when(date.monthValue*100+date.dayOfMonth) {
+        101->"元旦"; 214->"情人节"; 308->"妇女节"; 501->"劳动节"; 601->"儿童节"; 910->"教师节"; 1001->"国庆节"; 1224->"平安夜"; 1225->"圣诞节"; else->null
+    }
+    val traditional=if(lunar==null || lunar.isLeapMonth) null else when(lunar.month*100+lunar.day) {
+        101->"春节"; 115->"元宵节"; 505->"端午节"; 707->"七夕"; 815->"中秋节"; 909->"重阳节"; 1208->"腊八节"
+        1229,1230->if(lunarDate(date.plusDays(1))?.month==1) "除夕" else null
+        else->null
+    }
+    return traditional ?: SolarCalendar.getSolarTerm(date) ?: solar
+}
+
+internal class MonthGrid(context: Context, selected: LocalDate, weekStart: LocalDate, firstDay:DayOfWeek,
+    private val compact:Boolean, showLunar:Boolean, holidays:Boolean, events:List<EventRecord>, zone:ZoneId,
+    private val move:(Long)->Unit, private val fold:(Boolean)->Unit, choose: (LocalDate) -> Unit) : LinearLayout(context) {
     private val theme = ThemeManager.from(context)
     private fun px(value: Int) = Design.px(context, value.toFloat())
     private fun color(name: String, fallback: Int) = theme.getColor("app.calendar." + name, fallback)
     private fun label(value: String, size: Float, tint: Int) = TextView(context).apply {
-        text = value
-        gravity = Gravity.CENTER
-        setTextColor(tint)
+        text=value; gravity=Gravity.CENTER; setTextColor(tint)
         setTextSize(TypedValue.COMPLEX_UNIT_PX, Design.textPx(context, size))
-        typeface = Fonts.typeface(context, Fonts.WEIGHT_MEDIUM)
-        includeFontPadding = false
+        typeface=Fonts.typeface(context, Fonts.WEIGHT_MEDIUM); includeFontPadding=false
     }
-
+    private var downX=0f
+    private var downY=0f
+    override fun onInterceptTouchEvent(e:MotionEvent):Boolean {
+        if(e.actionMasked==MotionEvent.ACTION_DOWN) { downX=e.x; downY=e.y; parent.requestDisallowInterceptTouchEvent(true) }
+        return e.actionMasked==MotionEvent.ACTION_MOVE && maxOf(kotlin.math.abs(e.x-downX),kotlin.math.abs(e.y-downY))>px(18)
+    }
+    override fun onTouchEvent(e:MotionEvent):Boolean {
+        if(e.actionMasked==MotionEvent.ACTION_UP) {
+            val x=e.x-downX; val y=e.y-downY
+            if(kotlin.math.abs(x)>maxOf(px(90).toFloat(),kotlin.math.abs(y))) {
+                animate().translationX(if(x>0)width.toFloat() else -width.toFloat()).setDuration(200).setInterpolator(android.view.animation.DecelerateInterpolator()).withEndAction { move(if(x>0)-1 else 1) }.start()
+            } else if(kotlin.math.abs(y)>px(90)) fold(y<0)
+        }
+        return true
+    }
     init {
-        orientation = VERTICAL
-        setBackgroundColor(0xfffbfbfb.toInt())
-        setPadding(px(30), 0, px(30), px(31))
-        val first = selected.withDayOfMonth(1)
-        val offset = first.dayOfWeek.value % 7
-        val start = first.minusDays(offset.toLong())
-        val ink = 0xff666666.toInt()
-        val faded = color("month_day_number_other", 0xffc4c4c4.toInt())
-        val lunarInk = color("month_lunar_color", 0xffb1b4ba.toInt())
-        val rest = color("holiday_icon_green", 0xff79ad31.toInt())
-        val work = color("holiday_icon_red", 0xffd44d44.toInt())
-        for (row in -1 until (offset + first.lengthOfMonth() + 6) / 7) {
-            val strip = LinearLayout(context)
-            addView(strip, LayoutParams.MATCH_PARENT, px(if (row < 0) 80 else 147))
-            for (column in 0..6) {
-                val slot = LayoutParams(0, LayoutParams.MATCH_PARENT, 1f)
-                if (row < 0) {
-                    strip.addView(label("周" + "日一二三四五六"[column], 30f, ink), slot)
-                    continue
-                }
-                val date = start.plusDays((row * 7 + column).toLong())
-                val active = date == selected
-                val current = date.month == selected.month
-                val lunar = lunarDate(date)
-                val subtitle = lunar?.let {
-                    if (it.day == 1) it.monthName else it.dayName
-                }.orEmpty()
-                val marker = when (HolidayData.type(date)) { 1 -> "休"; 2 -> "班"; else -> "" }
-                val cell = LinearLayout(context).apply {
-                    orientation = VERTICAL
-                    background = if (active) theme.getDrawable("app.calendar.calendar_month_view_day_focused") else null
-                    if (background == null) background = GradientDrawable().apply {
-                        setColor(if (active) 0xff527beb.toInt() else if (current) Color.WHITE else 0xfffafafa.toInt())
-                        setStroke(px(1), 0xffe7e8ea.toInt())
+        orientation=VERTICAL; setBackgroundColor(0xfffbfbfb.toInt()); setPadding(px(30),0,px(30),px(31))
+        val now=LocalDate.now(zone)
+        val first=selected.withDayOfMonth(1)
+        val offset=(first.dayOfWeek.value-firstDay.value+7)%7
+        val start=if(compact) weekStart else first.minusDays(offset.toLong())
+        val ink=0xff666666.toInt(); val faded=color("month_day_number_other",0xffc4c4c4.toInt())
+        val lunarInk=color("month_lunar_color",0xffb1b4ba.toInt())
+        val rest=color("holiday_icon_green",0xff79ad31.toInt()); val work=color("holiday_icon_red",0xffd44d44.toInt())
+        val rows=if(compact) 1 else (offset+first.lengthOfMonth()+6)/7
+        val marked=mutableSetOf<LocalDate>()
+        val last=start.plusDays(rows*7L)
+        for(event in events) {
+            var day=maxOf(start,event.date(zone))
+            while(day<last && event.occursOn(day,zone)) { marked+=day; day=day.plusDays(1) }
+        }
+        for(row in -1 until rows) {
+            val strip=LinearLayout(context)
+            addView(strip,LayoutParams.MATCH_PARENT,px(if(row<0)80 else 147))
+            for(col in 0..6) {
+                val slot=if(row<0 || col==6) LayoutParams(0,LayoutParams.MATCH_PARENT,1f) else LayoutParams(px(146),LayoutParams.MATCH_PARENT)
+                if(row<0) { strip.addView(label("周"+"日一二三四五六"[(firstDay.value+col)%7],30f,ink),slot); continue }
+                val date=start.plusDays((row*7+col).toLong()); val active=date==selected; val current=compact || date.month==selected.month
+                val lunar=if(showLunar) lunarDate(date) else null
+                val subtitle=if(showLunar) festival(date,lunar) ?: lunar?.let { if(it.day==1) it.monthName else it.dayName }.orEmpty() else ""
+                val marker=if(holidays) when(HolidayData.type(date)) { 1->"休"; 2->"班"; else->"" } else ""
+                val cell=FrameLayout(context).apply {
+                    background=when {
+                        active && date==now -> theme.getDrawable("app.calendar.calendar_month_view_today_focused")
+                        active -> theme.getDrawable("app.calendar.calendar_month_view_day_focused")
+                        else -> null
                     }
-                    setPadding(0, 0, 0, 0)
-                    contentDescription = date.toString() + " " + subtitle + marker
-                    isSelected = active
-                    addView(label(marker, 18f, if (active) Color.WHITE else if (marker == "休") rest else work).apply {
-                        gravity = Gravity.START or Gravity.CENTER_VERTICAL
-                        setPadding(px(14), 0, 0, 0)
-                    }, LayoutParams.MATCH_PARENT, px(41))
-                    addView(label(date.dayOfMonth.toString(), 48f, if (active) Color.WHITE else if (current) ink else faded), LayoutParams.MATCH_PARENT, px(63))
-                    addView(label(subtitle, 20f, if (active) Color.WHITE else if (current) lunarInk else faded), LayoutParams.MATCH_PARENT, px(34))
-                    if (date.year in 1900..2050) setOnClickListener { choose(date) }
+                    if(background==null) background=GradientDrawable().apply {
+                        if(active) colors=intArrayOf(0xff7194f9.toInt(),0xff4d74f5.toInt())
+                        else setColor(if(current)Color.WHITE else 0xfffafafa.toInt())
+                        setStroke(px(1),if(active)0xff456eef.toInt() else 0xffe7e8ea.toInt())
+                    }
+                    setPadding(0,0,0,0); contentDescription=date.toString()+" 周"+"一二三四五六日"[date.dayOfWeek.value-1]+" "+subtitle+marker+if(date==now) " 今天" else ""; isSelected=active
+                    fun add(v:View,x:Int,y:Int,w:Int,h:Int)=addView(v,FrameLayout.LayoutParams(px(w),px(h)).apply { leftMargin=px(x); topMargin=px(y) })
+                    if(marker!="") add(label(marker,21f,if(active)Color.WHITE else if(marker=="休")rest else work),6,5,34,34)
+                    if(date in marked) add(label("●",20f,if(active)Color.WHITE else Color.RED),108,5,32,32)
+                    add(label(date.dayOfMonth.toString(),48f,if(active)Color.WHITE else if(current)ink else faded).apply { paint.isFakeBoldText=active },0,41,146,63)
+                    add(label(subtitle,20f,if(active)Color.WHITE else if(current)lunarInk else faded),0,104,146,34)
+                    if(date.year in 1900..2050) setOnClickListener { choose(date) }
                 }
-                strip.addView(cell, slot)
+                strip.addView(cell,slot)
             }
         }
     }

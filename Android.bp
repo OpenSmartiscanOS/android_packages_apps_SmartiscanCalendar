@@ -5,12 +5,54 @@ package {
 android_app {
     name: "SmartiscanCalendar",
     srcs: ["src/**/*.kt"],
-    sdk_version: "current",
+    sdk_version: "system_current",
     min_sdk_version: "36",
-    libs: ["org.smartiscan.ui.stubs", "org.smartiscan.sdk.stubs"],
+    libs: ["org.smartiscan.ui.stubs.system", "org.smartiscan.sdk.stubs.system"],
     uses_libs: ["org.smartiscan.ui", "org.smartiscan.sdk"],
     system_ext_specific: true,
     certificate: "platform",
+    static_libs: ["SmartiscanContactsCommon"],
+    jni_libs: ["libsmartiscan_ics"],
+    use_embedded_native_libs: true,
+    jni_uses_platform_apis: true,
     overrides: ["Etar"],
+    optimize: { enabled: false },
+}
+
+rust_ffi_shared {
+    name: "libsmartiscan_ics",
+    crate_name: "smartiscan_ics",
+    edition: "2021",
+    lints: "vendor",
+    clippy_lints: "vendor",
+    srcs: ["ics.rs"],
+    rustlibs: ["libjni", "libserde_json"],
+    prefer_rlib: true,
+    system_ext_specific: true,
+}
+
+android_test {
+    name: "SmartiscanCalendarTests",
+    srcs: ["tests/*.kt"],
+    manifest: "tests/AndroidManifest.xml",
+    instrumentation_for: "SmartiscanCalendar",
+    platform_apis: true,
+    min_sdk_version: "36",
+    libs: ["org.smartiscan.ui.stubs.system", "org.smartiscan.sdk.stubs.system", "android.test.runner.stubs.system", "android.test.base.stubs.system"],
+    uses_libs: ["org.smartiscan.ui", "org.smartiscan.sdk", "android.test.runner"],
+    certificate: "platform",
+    optimize: { enabled: false },
+}
+
+android_test {
+    name: "SmartiscanCalendarClockTests",
+    srcs: ["tests/clock/*.kt"],
+    manifest: "tests/clock/AndroidManifest.xml",
+    instrumentation_for: "SmartiscanClock",
+    platform_apis: true,
+    min_sdk_version: "36",
+    libs: ["org.smartiscan.ui.stubs", "org.smartiscan.sdk.stubs", "android.test.runner.stubs.system", "android.test.base.stubs.system"],
+    uses_libs: ["org.smartiscan.ui", "org.smartiscan.sdk", "android.test.runner"],
+    certificate: "platform",
     optimize: { enabled: false },
 }
