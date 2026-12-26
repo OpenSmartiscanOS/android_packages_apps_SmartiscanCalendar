@@ -22,6 +22,13 @@ import org.smartiscan.sdk.weather.WeatherContract
 import org.smartiscan.ui.Design
 import org.smartiscan.ui.PageBackground
 import org.smartiscan.ui.SolarCalendar
+import org.smartiscan.ui.app.MenuDialog
+import org.smartiscan.ui.widget.ListItem
+import org.smartiscan.ui.widget.ListItem.GroupPosition
+import org.smartiscan.ui.widget.ListItemCheck
+import org.smartiscan.ui.widget.ListItemSwitch
+import org.smartiscan.ui.widget.ListItemText
+import org.smartiscan.ui.widget.TextField
 import org.smartiscan.ui.widget.LunarDate
 import org.smartiscan.ui.widget.SwitchButton
 
@@ -110,7 +117,10 @@ class CalendarActivity : Activity() {
     override fun onRequestPermissionsResult(code:Int,permissions:Array<out String>,results:IntArray) {
         super.onRequestPermissionsResult(code,permissions,results)
         if(code==70 && canWrite()) { refreshData(); dispatch() }
-        if(code==72 && results.firstOrNull()==PackageManager.PERMISSION_GRANTED) birthdays(true)
+        if(code==72) {
+            if(results.firstOrNull()==PackageManager.PERMISSION_GRANTED) birthdays(true)
+            else render()
+        }
     }
     private fun dispatch() {
         if(!canWrite()) return
@@ -200,7 +210,11 @@ class CalendarActivity : Activity() {
         }
         val bar=FrameLayout(this).apply { setBackgroundColor(Color.WHITE); elevation=px(2).toFloat() }
         fun icon(name:String,alt:String,desc:String,action:()->Unit): View {
-            val image=themes.getDrawable(if(name=="add") "app.calendar.ic_menu_add" else "app.calendar.icon_"+name+"_normal")
+            val image=themes.getDrawable(when(name) {
+                "add" -> "app.calendar.ic_menu_add"
+                "setting" -> "widget.titlebar.settings"
+                else -> "app.calendar.icon_"+name+"_normal"
+            })
             return (if(image!=null) ImageView(this).apply { setImageDrawable(image) } else label(alt,52)).apply {
                 contentDescription=desc; setOnClickListener { action() }
             }
@@ -212,7 +226,7 @@ class CalendarActivity : Activity() {
             CalendarMode.DAY -> selected.monthValue.toString()+"月"+selected.dayOfMonth+"日"
             CalendarMode.LIST -> "任务列表"
             CalendarMode.SETTINGS -> "设置"
-            CalendarMode.ACCOUNTS -> "日历账户管理"
+            CalendarMode.ACCOUNTS -> "账户设置"
         }
         if(mode==CalendarMode.LIST) {
             listOf("邀请","未完成","已完成").forEachIndexed { i,text ->
@@ -228,7 +242,7 @@ class CalendarActivity : Activity() {
             bar.place(icon("menu","☰","任务列表") { show(CalendarMode.LIST) },975,15,90,90)
             bar.place(label("‹",62).apply { setOnClickListener { move(-1) } },295,0,55,120)
             bar.place(label("›",62).apply { setOnClickListener { move(1) } },730,0,55,120)
-        } else bar.place(label(if(mode==CalendarMode.SETTINGS) "✓" else "‹",54).apply { setOnClickListener { back() } },if(mode==CalendarMode.SETTINGS) 975 else 15,15,90,90)
+        } else bar.place(if(mode==CalendarMode.SETTINGS) toolbarButton("complete","完成",::back) else toolbarButton("back","返回",::back),if(mode==CalendarMode.SETTINGS) 975 else 15,15,90,90)
         if(mode!=CalendarMode.LIST || !searching) root.addView(bar,MATCH_PARENT,px(120))
         val content=when(mode) {
             CalendarMode.SETTINGS -> settings()
@@ -408,18 +422,12 @@ class CalendarActivity : Activity() {
     private fun deleteEvent(item:EventRecord,after:()->Unit={}) {
         if(calendars.none { it.id==item.calendarId && it.writable && !it.managed }) return
         fun confirm(single:Boolean) {
-            val dialog=Dialog(this,android.R.style.Theme_Material_Light_Dialog_NoActionBar)
-            val sheet=FrameLayout(this).apply { background=PageBackground.create(context) }
-            sheet.place(label("确认删除此任务？",34).apply { setBackgroundColor(Color.WHITE) },0,0,1080,120)
-            sheet.place(label("×",54).apply { contentDescription="取消"; setOnClickListener { dialog.dismiss() } },975,15,90,90)
-            sheet.place(label("确认删除",42,Color.WHITE).apply {
-                background=panel(0xffe95f56.toInt()); setOnClickListener {
-                    dialog.dismiss()
+            MenuDialog(this).apply {
+                setTitle("确认删除此任务？")
+                setPositiveButton("确认删除") {
                     runTask({ if(single) repository.deleteRecurringInstance(item) else repository.deleteEvent(item.id) }) { after(); refreshData() }
                 }
-            },45,165,990,120)
-            dialog.setContentView(sheet); dialog.show()
-            dialog.window?.apply { setBackgroundDrawableResource(android.R.color.transparent); setGravity(Gravity.BOTTOM); setLayout(MATCH_PARENT,px(399)) }
+            }.show()
         }
         if(item.repeats) AlertDialog.Builder(this).setTitle("删除重复日程").setItems(arrayOf("仅此日程","整个重复日程")) {_,i->confirm(i==0)}.show() else confirm(false)
     }
@@ -450,18 +458,63 @@ class CalendarActivity : Activity() {
             }
         }
     }
-    private fun pickAccount(title:String,done:(Long)->Unit) {
-        runTask({ repository.ensureDefaultCalendar(); repository.listCalendars().filter { it.writable && !it.managed } }) { options ->
-            AlertDialog.Builder(this).setTitle(title).setItems(options.map { it.displayName }.toTypedArray()) { _,i->done(options[i].id) }.show()
+    private val CalendarInfo.caption get() =
+        if (local && accountName == "local" && displayName == "本地日历") "本地账户" else displayName
+
+    private fun toolbarButton(key: String, name: String, action: () -> Unit): View {
+        val drawable = themes.getDrawable("widget.titlebar.$key")
+        return (if (drawable == null) label(if (key == "back") "←" else "✓", 50)
+            else ImageView(this).apply { setImageDrawable(drawable) }).apply {
+            contentDescription = name
+            setOnClickListener { action() }
         }
     }
-    private fun LinearLayout.option(name:String,value:String="",gap:Int=0,action:()->Unit) {
-        box(LinearLayout(context).apply {
-            setPadding(px(45),0,px(30),0); background=panel(radius=12)
-            addView(label(name,42,0xff444444.toInt()).apply { gravity=Gravity.CENTER_VERTICAL }, LinearLayout.LayoutParams(0,MATCH_PARENT,1f))
-            addView(label(value+"  ›",34,0xff527beb.toInt()),ViewGroup.LayoutParams.WRAP_CONTENT,MATCH_PARENT)
+
+    private fun accountMenu(title: String, options: List<CalendarInfo>, onCancel: () -> Unit = {},
+                            done: (CalendarInfo) -> Unit) {
+        if (options.isEmpty()) return message("没有可选的日历")
+        val names = options.map { it.caption }
+        MenuDialog(this).apply {
+            setTitle(title)
+            setItems(Array<CharSequence>(options.size) { i ->
+                val cal = options[i]
+                if (names.count { it == cal.caption } == 1) cal.caption
+                else cal.caption + "（" + (if (cal.local) cal.id.toString() else cal.accountName) + "）"
+            }) { _, i -> done(options[i]) }
+            setNegativeButton { cancel() }
+            setOnCancelListener { onCancel() }
+        }.show()
+    }
+
+    private fun pickAccount(title: String, done: (Long) -> Unit) {
+        runTask({ repository.ensureDefaultCalendar(); repository.listCalendars().filter { it.writable && !it.managed } }) { options ->
+            accountMenu(title, options) { done(it.id) }
+        }
+    }
+
+    private fun LinearLayout.option(name:String, value:String="", gap:Int=0, action:()->Unit) {
+        box(ListItemText(context).apply {
+            setTitle(name)
+            setSubtitle(value)
             setOnClickListener { action() }
         },150,gap)
+    }
+
+    private fun LinearLayout.groupRows() {
+        clipChildren = false
+        fun grouped(i: Int) = getChildAt(i) is ListItem &&
+            (getChildAt(i).layoutParams as LinearLayout.LayoutParams).topMargin == 0
+        for (i in 0 until childCount) {
+            val row = getChildAt(i) as? ListItem ?: continue
+            val first = i == 0 || !grouped(i) || getChildAt(i-1) !is ListItem
+            val last = !grouped(i+1)
+            row.groupPosition = when {
+                first && last -> GroupPosition.SINGLE
+                first -> GroupPosition.TOP
+                last -> GroupPosition.BOTTOM
+                else -> GroupPosition.MIDDLE
+            }
+        }
     }
     private fun switchRow(name:String,control:SwitchButton)=LinearLayout(this).apply {
         gravity=Gravity.CENTER_VERTICAL; background=panel(); setPadding(px(45),0,px(30),0)
@@ -471,18 +524,20 @@ class CalendarActivity : Activity() {
         setOnClickListener { control.performClick() }
     }
     private fun LinearLayout.toggle(name:String,key:String,default:Boolean) {
-        box(switchRow(name,SwitchButton(context).apply {
-            isChecked=prefs.getBoolean(key,default)
+        box(ListItemSwitch(context).apply {
+            setTitle(name)
+            setChecked(prefs.getBoolean(key,default))
             setOnCheckedChangeListener { _,on -> prefs.edit().putBoolean(key,on).apply() }
-        }),150,if(key=="showDone" || key=="show_lunar")35 else 0)
+            setOnClickListener { getSwitch().performClick() }
+        },150,if(key=="showDone")35 else 0)
     }
     private fun subpage(name:String,body:View,done:(()->Unit)?=null):Dialog {
         val dialog=Dialog(this,android.R.style.Theme_Material_Light_NoActionBar)
         val root=pageRoot()
         val top=FrameLayout(this).apply { setBackgroundColor(Color.WHITE); elevation=px(2).toFloat() }
-        top.place(label("←",50).apply { contentDescription="返回"; setOnClickListener { dialog.dismiss() } },15,15,90,90)
+        top.place(toolbarButton("back","返回") { dialog.dismiss() },15,15,90,90)
         top.place(label(name,45).apply { paint.isFakeBoldText=true },150,0,780,120)
-        if(done!=null) top.place(label("✓",54).apply { contentDescription="完成"; setOnClickListener { done(); dialog.dismiss() } },975,15,90,90)
+        if(done!=null) top.place(toolbarButton("complete","完成") { done(); dialog.dismiss() },975,15,90,90)
         root.addView(top,MATCH_PARENT,px(120)); root.addView(body,MATCH_PARENT,MATCH_PARENT)
         dialog.setContentView(root); showPage(dialog); return dialog
     }
@@ -522,10 +577,12 @@ class CalendarActivity : Activity() {
         choices("日历分享方式",listOf("仅分享标题","分享详情"),"shareMode",0)
         choices("默认起始时间",listOf("全天","上午 9 时"),"start",0,35)
         choices("默认提醒时间",listOf("无","提前 5 分钟","提前 15 分钟","提前 30 分钟"),"default_reminder",0)
-        option("默认日历",calendars.firstOrNull { it.id==prefs.getLong("defaultCalendar",-1) }?.displayName ?: "本地账户") {
-            pickAccount("默认日历") { prefs.edit().putLong("defaultCalendar",it).apply(); render() }
+        option("默认日历",calendars.firstOrNull { it.id==prefs.getLong("defaultCalendar",-1) && it.visible && it.writable }?.caption ?: "本地账户") {
+            pickAccount("默认日历") { prefs.edit().putLong("defaultCalendar",it).putBoolean("accountChosen",true).apply(); render() }
         }
-        option("周数显示方式",if(prefs.getBoolean("yearWeek",false)) "本年" else "本月",35) {
+        val yearWeek = prefs.getBoolean("yearWeek",false)
+        val sample = selected.year.toString()+"年"+(if(yearWeek) "" else selected.monthValue.toString()+"月")+weekLabel()
+        option("周数显示方式",(if(yearWeek) "本年" else "本月")+"("+sample+")",35) {
             AlertDialog.Builder(context).setItems(arrayOf("本月","本年")) {_,i->prefs.edit().putBoolean("yearWeek",i==1).apply(); render()}.show()
         }
         option("每周起始日","周"+"一二三四五六日"[firstDay.value-1]) {
@@ -533,20 +590,85 @@ class CalendarActivity : Activity() {
         }
         toggle("显示已完成的任务","showDone",false)
         toggle("新建时选择账户或日历","askAccount",false)
-        toggle("显示农历","show_lunar",true); toggle("显示法定节假日","show_holidays",true); toggle("显示天气预报","weather",true)
-        option("固定时区",prefs.getString("timezone",null) ?: "系统时区") {
+        toggle("显示农历","show_lunar",true); toggle("法定节假日","show_holidays",true); toggle("未来五天天气预报","weather",true)
+        option("固定时区",prefs.getString("timezone",null) ?: "系统时区",35) {
             val zones=listOf("系统时区")+ZoneId.getAvailableZoneIds().sorted()
             AlertDialog.Builder(context).setItems(zones.toTypedArray()) {_,i->prefs.edit().putString("timezone",zones[i].takeIf { i>0 }).apply(); render(); refreshData()}.show()
         }
         option("导入 ICS 文件") { startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply { type="text/calendar"; addCategory(Intent.CATEGORY_OPENABLE) },71) }
+        groupRows()
     }
-    private fun accounts()=column().apply {
-        for(cal in calendars.filterNot { it.managed }) option(cal.displayName,if(cal.visible) "显示" else "隐藏",12) {
-            val options=mutableListOf(if(cal.visible) "隐藏" else "显示")
-            options.add("导出 ICS 文件")
-            options.add("复制到其他日历")
-            if(cal.owned) options.add("编辑日历")
-            AlertDialog.Builder(context).setItems(options.toTypedArray()) {_,i->
+
+    private fun accounts() = column().apply {
+        fun sectionTitle(text: String) = box(label(text,34,Color.GRAY).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(px(45),0,0,0)
+        },46,35)
+        fun action(title: String, gap: Int = 0, enabled: Boolean = true, run: () -> Unit) {
+            box(ListItemText(context).apply {
+                setTitle(title)
+                setArrowVisible(false)
+                getTitleView().gravity = Gravity.CENTER
+                getTitleView().layoutParams.width = px(930)
+                isEnabled = enabled
+                if (enabled) setOnClickListener { run() }
+            },150,gap)
+        }
+        fun account(cal: CalendarInfo, gap: Int) {
+            val row = ListItemText(context).apply {
+                setTitle(cal.caption)
+                setSubtitle(if (cal.visible) "" else "隐藏")
+                setIcon(dot(cal.color))
+                setOnClickListener { manageCalendar(cal) }
+            }
+            box(row,150,gap)
+        }
+        val sources = calendars.filterNot { it.managed }
+        sectionTitle("本地")
+        val local = sources.filter { it.owned }
+        local.forEachIndexed { i,cal -> account(cal,if (i==0) 15 else 0) }
+        action("新建日历",if (local.isEmpty()) 15 else 0) { calendarForm(null) }
+        sectionTitle("其它")
+        val enabled = prefs.getBoolean("birthdays",false)
+        box(ListItemSwitch(context).apply {
+            setTitle("生日和纪念日")
+            setChecked(enabled)
+            setOnCheckedChangeListener { _,on -> birthdays(on) }
+            setOnClickListener { getSwitch().performClick() }
+        },150,15)
+        sources.filterNot { it.owned }.forEach { account(it,0) }
+        action("立即同步所有日历",35,enabled || sources.any { !it.local }) {
+            if (enabled) birthdays(true)
+            if (sources.any { !it.local }) {
+                android.content.ContentResolver.requestSync(null,Contract.AUTHORITY,Bundle.EMPTY)
+            }
+        }
+        action("添加日历账户") {
+            val intent=Intent(android.provider.Settings.ACTION_ADD_ACCOUNT).putExtra(android.provider.Settings.EXTRA_AUTHORITIES,arrayOf(Contract.AUTHORITY))
+            runCatching { startActivity(intent) }.onFailure { message("无法打开账户设置") }
+        }
+        action("将其他日历任务导入本地日历") {
+            accountMenu("选择来源日历", sources.filterNot { it.owned }) { source ->
+                accountMenu("选择本地日历", local.filter { it.writable && it.visible }) { copyCalendar(source,it.id) }
+            }
+        }
+        groupRows()
+    }
+
+    private fun copyCalendar(source: CalendarInfo, target: Long) {
+        if (source.id == target) return message("请选择其他日历")
+        runTask({
+            val data = CalendarTransfer.export(repository,source.id)
+            repository.insertAll(IcsParser.parse(data.inputStream()).map { it.toDraft(target).copy(uid=null) })
+        }) { message("已复制 "+it.size+" 项日程"); refreshData() }
+    }
+
+    private fun manageCalendar(cal: CalendarInfo) {
+        val options = mutableListOf<CharSequence>(if(cal.visible) "隐藏" else "显示","导出 ICS 文件","复制到其他日历")
+        if (cal.owned && cal.writable) options.add("编辑日历")
+        MenuDialog(this).apply {
+            setTitle(cal.caption)
+            setItems(options.toTypedArray()) { _,i ->
                 when(i) {
                     0 -> runTask({repository.configure(cal,!cal.visible)}) { refreshData() }
                     1 -> {
@@ -555,42 +677,89 @@ class CalendarActivity : Activity() {
                             type="text/calendar"; addCategory(Intent.CATEGORY_OPENABLE); putExtra(Intent.EXTRA_TITLE,"calendar.ics")
                         },74)
                     }
-                    2 -> pickAccount("复制到其他日历") { dest ->
-                        if(dest==cal.id) message("请选择其他日历") else runTask({
-                            val data=CalendarTransfer.export(repository,cal.id)
-                            repository.insertAll(IcsParser.parse(data.inputStream()).map { it.toDraft(dest).copy(uid=null) })
-                        }) { message("已复制 "+it.size+" 项日程"); refreshData() }
-                    }
+                    2 -> pickAccount("复制到其他日历") { copyCalendar(cal,it) }
                     else -> calendarForm(cal)
                 }
-            }.show()
-        }
-        option("新建日历") { calendarForm(null) }
-        option("添加账户") {
-            val intent=Intent(android.provider.Settings.ACTION_ADD_ACCOUNT).putExtra(android.provider.Settings.EXTRA_AUTHORITIES,arrayOf(Contract.AUTHORITY))
-            runCatching { startActivity(intent) }.onFailure { message("无法打开账户设置") }
-        }
-        val enabled=prefs.getBoolean("birthdays",false)
-        option("生日和纪念日",if(enabled) "已开启" else "已关闭",35) { birthdays(!enabled) }
-        if(enabled) option("立即同步") { birthdays(true) }
+            }
+        }.show()
     }
-    private fun calendarForm(cal:CalendarInfo?) {
-        val name=EditText(this).apply { hint="日历名称"; setText(cal?.displayName); setSingleLine() }
-        val colors=listOf("#db4747","#ed9439","#edbf3a","#74b541","#45bbc2","#527beb","#995bd4","#ffffff").map { Color.parseColor(it) }
-        var index=colors.indexOf(cal?.color ?: colors[5]).let { if(it<0)5 else it }
-        AlertDialog.Builder(this).setTitle(if(cal==null) "新建日历" else "编辑日历").setView(name)
-            .setSingleChoiceItems(arrayOf("红","橙","黄","绿","青","蓝","紫","白"),index) {_,i->index=i}
-            .setNegativeButton("取消",null).setPositiveButton("完成") {_,_->
-                val text=name.text.toString().trim()
-                if(text.isNotEmpty()) runTask({
-                    if(cal==null) repository.ensureSpecialCalendar(OWNER+"."+java.util.UUID.randomUUID(),"LOCAL",text,colors[index])
-                    else repository.configure(cal,cal.visible,text,colors[index])
-                }) { refreshData() }
-            }.show()
+
+    private fun dot(color: Int) = GradientDrawable().apply {
+        shape = GradientDrawable.OVAL
+        setSize(px(20),px(20))
+        setColor(color)
+    }
+
+    private fun calendarForm(cal: CalendarInfo?) {
+        val palette = listOf("red","orange","yellow","green","cyan","blue","purple","white")
+        val names = listOf("红色","橙色","黄色","绿色","青色","蓝色","紫色","白色")
+        val colors = listOf("#ee4f42","#ffa926","#ffde32","#b7da2b","#7ae0f5","#5b88f2","#a456de","#e1e4e7").map(Color::parseColor)
+        var color = cal?.color ?: colors[5]
+        val dialog = Dialog(this,android.R.style.Theme_Material_Light_NoActionBar)
+        val root = pageRoot()
+        val name = TextField(this).apply {
+            hint = "日历名称"
+            setSingleLine()
+            setText(cal?.displayName)
+            setPadding(px(45),0,px(45),0)
+        }
+        val top = FrameLayout(this).apply { setBackgroundColor(Color.WHITE); elevation=px(2).toFloat() }
+        top.place(toolbarButton("back","返回") { dialog.dismiss() },15,15,90,90)
+        top.place(label(if(cal==null) "新建日历" else "编辑日历",45).apply { paint.isFakeBoldText=true },150,0,780,120)
+        lateinit var save: View
+        fun validate() {
+            save.isEnabled = name.text.isNotBlank()
+            save.alpha = if (save.isEnabled) 1f else 0.15f
+        }
+        save = toolbarButton("complete","完成") {
+            val text = name.text.toString().trim()
+            save.isEnabled = false
+            runTask({ runCatching {
+                if (cal == null) repository.ensureSpecialCalendar(OWNER+"."+java.util.UUID.randomUUID(),"LOCAL",text,color)
+                else repository.configure(cal,cal.visible,text,color)
+            } }) { result ->
+                result.onSuccess { dialog.dismiss(); refreshData() }
+                    .onFailure { validate(); message("无法保存日历") }
+            }
+        }
+        validate()
+        name.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s:CharSequence?,a:Int,b:Int,c:Int) {}
+            override fun onTextChanged(s:CharSequence?,a:Int,b:Int,c:Int) {}
+            override fun afterTextChanged(s:android.text.Editable?) = validate()
+        })
+        top.place(save,975,15,90,90)
+        root.addView(top,MATCH_PARENT,px(120))
+        val body = column()
+        body.box(name,114,35)
+        body.box(label("颜色",34,Color.GRAY).apply {
+            gravity=Gravity.CENTER_VERTICAL
+            setPadding(px(45),0,0,0)
+        },46,35)
+        val rows = mutableListOf<ListItemCheck>()
+        for (i in colors.indices) {
+            val row = ListItemCheck(this).apply {
+                setTitle(names[i])
+                setIcon(themes.getDrawable("app.calendar."+palette[i]+"_dot") ?: dot(colors[i]))
+                isChecked = colors[i] == color || (i==5 && color !in colors)
+                setOnClickListener {
+                    color = colors[i]
+                    rows.forEachIndexed { j,view -> view.isChecked = i==j }
+                }
+            }
+            rows.add(row)
+            body.box(row,150,if(i==0) 15 else 0)
+        }
+        body.groupRows()
+        root.addView(ScrollView(this).apply { addView(body) })
+        dialog.setContentView(root)
+        showPage(dialog)
+        name.requestFocus()
     }
     private fun editor(item:EventRecord?, request:Intent?=null, single:Boolean=false) {
         if(!canWrite()) { requestPermissions(arrayOf(Manifest.permission.READ_CALENDAR,Manifest.permission.WRITE_CALENDAR),70); return }
-        fun open(id:Long,minutes:List<Int>) {
+        fun open(initialAccount: CalendarInfo,minutes:List<Int>,options:List<CalendarInfo> = emptyList(), ask:Boolean=false) {
+            var id = initialAccount.id
             val fixed=item?.timeZone?.takeUnless { item.allDay }?.zoneOrDefault() ?: zone
             val initial=item?.allDay ?: request?.getBooleanExtra(Contract.EXTRA_EVENT_ALL_DAY,false) ?: (prefs.getInt("start",0)==0)
             val at=if(initial) ZoneOffset.UTC else fixed
@@ -607,7 +776,7 @@ class CalendarActivity : Activity() {
             val title=input("标题",item?.title ?: request?.getStringExtra(Contract.Events.TITLE))
             val location=input("地点",item?.location ?: request?.getStringExtra(Contract.Events.EVENT_LOCATION))
             val description=input("备注",item?.description ?: request?.getStringExtra(Contract.Events.DESCRIPTION)).apply { setSingleLine(false); gravity=Gravity.START or Gravity.TOP }
-            val guests=if(calendars.any { it.id==id && !it.local && it.writable } && !single)
+            val guests=if((!initialAccount.local || options.any { !it.local }) && !single)
                 input("邀请人邮箱，以逗号分隔",null) else null
             if(guests!=null && item!=null) {
                 guests.isEnabled=false
@@ -741,8 +910,11 @@ class CalendarActivity : Activity() {
             val top=FrameLayout(this).apply { setBackgroundColor(Color.WHITE) }
             val cancel=label("×",56).apply { contentDescription="取消" }; val save=label("✓",54).apply { contentDescription="完成" }
             top.place(cancel,15,15,90,90); top.place(save,975,15,90,90)
-            val account=calendars.find { it.id==id }
-            top.place(label(if(account?.accountName=="local") "本地账户" else account?.displayName ?: "本地账户",44).apply { paint.isFakeBoldText=true },160,0,760,120)
+            var account = initialAccount
+            val accountLabel = label(account.caption,45).apply { paint.isFakeBoldText=true; maxLines=1; ellipsize=android.text.TextUtils.TruncateAt.END }
+            top.place(FrameLayout(this).apply {
+                addView(accountLabel,FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,MATCH_PARENT,Gravity.CENTER))
+            },160,0,760,120)
             root.addView(top,MATCH_PARENT,px(120))
             val markKey=item?.let { tag(it,"star") }
             var starred=markKey!=null && prefs.getBoolean(markKey,false)
@@ -800,7 +972,29 @@ class CalendarActivity : Activity() {
             }
             root.addView(ScrollView(this).apply { addView(form) })
             val dialog=Dialog(this,android.R.style.Theme_Material_Light_NoActionBar).apply { setContentView(root) }
+            fun selectAccount(cal: CalendarInfo) {
+                account = cal
+                id = cal.id
+                accountLabel.text = cal.caption
+                accountLabel.setCompoundDrawablesWithIntrinsicBounds(dot(cal.color),null,null,null)
+                accountLabel.compoundDrawablePadding = px(15)
+            guests?.visibility = if(cal.local) View.GONE else View.VISIBLE
+            if (cal.local) guests?.text?.clear()
+            }
+            selectAccount(initialAccount)
             showPage(dialog)
+            if (item == null) {
+                fun choose(first: Boolean) {
+                    accountMenu("请选择将任务保存至", options) { picked ->
+                        selectAccount(picked)
+                        if (first && !prefs.getBoolean("accountChosen",false)) {
+                            prefs.edit().putLong("defaultCalendar",picked.id).putBoolean("accountChosen",true).apply()
+                        }
+                    }
+                }
+                accountLabel.setOnClickListener { choose(false) }
+                if (ask) choose(true)
+            }
             cancel.setOnClickListener { dialog.dismiss() }
             save.setOnClickListener {
                 val text=title.text.toString().trim()
@@ -809,11 +1003,11 @@ class CalendarActivity : Activity() {
                 val from=if(day) start.toLocalDate().utcMillis() else start.atZone(tz).toInstant().toEpochMilli()
                 val to=if(day) end.toLocalDate().plusDays(1).utcMillis() else end.atZone(tz).toInstant().toEpochMilli()
                 if(to<=from || (until?.isBefore(start.toLocalDate())==true && (lunar || rule!=null))) { message("请检查起止时间"); return@setOnClickListener }
-                if(lunar && calendars.none { it.id==id && it.local }) { message("农历重复仅支持本地日历"); return@setOnClickListener }
+                if(lunar && !account.local) { message("农历重复仅支持本地日历"); return@setOnClickListener }
                 val cutoff=until
                 val r=if(changed && cutoff!=null && rule!=null) rule+";UNTIL="+if(day) cutoff.format(DateTimeFormatter.BASIC_ISO_DATE) else utcStamp.format(cutoff.atTime(23,59,59).atZone(tz)) else rule
                 if(guests?.isEnabled==false) return@setOnClickListener
-                val invitees=guests?.text?.toString()?.split(',', '，')?.map { it.trim() }?.filter { it.isNotEmpty() }?.distinct()
+                val invitees=guests?.takeIf { it.visibility==View.VISIBLE }?.text?.toString()?.split(',', '，')?.map { it.trim() }?.filter { it.isNotEmpty() }?.distinct()
                 if(invitees!=null && (invitees.size>100 || invitees.any { !android.util.Patterns.EMAIL_ADDRESS.matcher(it).matches() })) {
                     guests.error="请检查邀请人邮箱"; return@setOnClickListener
                 }
@@ -844,11 +1038,20 @@ class CalendarActivity : Activity() {
                 }
             }
         }
-        if(item!=null) runTask({repository.remindersForEvent(item.id)}) { open(item.calendarId,it) }
+        if (item != null) runTask({
+            repository.listCalendars(true).first { it.id==item.calendarId && it.writable && !it.managed } to repository.remindersForEvent(item.id)
+        }) { (account,minutes) -> open(account,minutes) }
         else {
             val defaults=listOfNotNull(listOf(null,5,15,30).getOrNull(prefs.getInt("default_reminder",0)))
-            if(prefs.getBoolean("askAccount",false)) pickAccount("新建任务") { open(it,defaults) }
-            else runTask({repository.ensureDefaultCalendar()}) { open(it,defaults) }
+            runTask({
+                val id = repository.ensureDefaultCalendar()
+                val options = repository.listCalendars().filter { it.writable && !it.managed }
+                options.first { it.id==id } to options
+            }) { (account,options) ->
+                val ask = prefs.getBoolean("askAccount",false) ||
+                    (request == null && !prefs.getBoolean("accountChosen",prefs.contains("defaultCalendar")))
+                open(account,defaults,options,ask)
+            }
         }
     }
 }
