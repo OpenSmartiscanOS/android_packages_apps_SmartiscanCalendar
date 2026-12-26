@@ -7,6 +7,7 @@ import java.util.UUID
 
 /** Export changed occurrences as independent events and exclude their original dates. */
 object CalendarTransfer {
+    class UnsupportedDates : IllegalArgumentException()
     private val stamp=DateTimeFormatter.ofPattern("uuuuMMdd'T'HHmmss",Locale.ROOT)
     private val date=DateTimeFormatter.BASIC_ISO_DATE
     private fun escape(text:String)=text.replace("\\","\\\\").replace("\r\n","\n").replace('\r','\n')
@@ -31,7 +32,7 @@ object CalendarTransfer {
         }
         line("BEGIN:VCALENDAR"); line("VERSION:2.0"); line("PRODID:-//Smartiscan//Calendar//ZH")
         for(e in items.filterNot { it.canceled }) {
-            require(!e.lunar && e.rdate.isNullOrBlank()) { "无法无损导出农历或附加日期" }
+            if(e.lunar || !e.rdate.isNullOrBlank()) throw UnsupportedDates()
             line("BEGIN:VEVENT")
             line("UID:"+escape(e.uid?.takeIf { e.originalId==null } ?: UUID.randomUUID().toString()+"@smartiscan"))
             line("DTSTAMP:"+utcStamp.format(java.time.Instant.now()))

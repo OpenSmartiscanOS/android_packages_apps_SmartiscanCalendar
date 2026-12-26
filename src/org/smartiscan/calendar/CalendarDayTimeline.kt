@@ -14,7 +14,7 @@ internal class CalendarDayTimeline(context: Context, date: LocalDate, events: Li
         orientation=VERTICAL; setBackgroundColor(0xfff8f8f8.toInt())
         val all=events.filter { it.allDay }
         val header=LinearLayout(context)
-        header.addView(TextView(context).apply { text="全天"; gravity=17 },px(170),px(108))
+        header.addView(TextView(context).apply { text="全天"; gravity=17; setTextSize(TypedValue.COMPLEX_UNIT_PX,px(30).toFloat()); setTextColor(0xffaaaaaa.toInt()) },px(170),px(108))
         for(item in all) header.addView(TextView(context).apply { text=item.title; setOnClickListener { onEvent(item) } },LayoutParams(0,px(108),1f))
         addView(header)
         fun minute(time:Long):Int {
@@ -24,15 +24,29 @@ internal class CalendarDayTimeline(context: Context, date: LocalDate, events: Li
         val slots=events.filterNot { it.allDay }.map { e->
             val start=minute(e.beginMillis); Slot(e,start,minOf(1440,maxOf(start+15,minute(e.endMillis))))
         }.sortedBy { it.start }
+        // ScrollView measures its child with UNSPECIFIED height. Keep the entire day
+        // measurable even when there are no child event views.
         val grid=object:FrameLayout(context) {
+            override fun onMeasure(w:Int,h:Int) {
+                super.onMeasure(w,MeasureSpec.makeMeasureSpec(px(24*160+72),MeasureSpec.EXACTLY))
+            }
+            private val halfHour=DashPathEffect(floatArrayOf(px(6).toFloat(),px(8).toFloat()),0f)
             private val paint=Paint(Paint.ANTI_ALIAS_FLAG)
             init { setWillNotDraw(false) }
             override fun onDraw(canvas:Canvas) {
                 super.onDraw(canvas)
                 for(i in 0..47) {
                     val y=px(i*80+36).toFloat()
-                    paint.color=0xffdedede.toInt(); canvas.drawLine(px(170).toFloat(),y,width.toFloat(),y,paint)
-                    if(i%2==0) { paint.color=Color.GRAY; paint.textSize=px(30).toFloat(); canvas.drawText((i/2).toString()+":00",px(30).toFloat(),y+px(10),paint) }
+                    paint.color=0xffdedede.toInt()
+                    paint.pathEffect=if(i%2==1) halfHour else null
+                    canvas.drawLine(px(200).toFloat(),y,width.toFloat(),y,paint)
+                    if(i%2==0) {
+                        val hour=i/2
+                        paint.color=0xff999999.toInt(); paint.textSize=px(29).toFloat(); paint.textAlign=Paint.Align.RIGHT
+                        canvas.drawText(((hour+11)%12+1).toString()+":00",px(103).toFloat(),y+px(10),paint)
+                        paint.textSize=px(16).toFloat()
+                        canvas.drawText(if(hour<12) "上午" else "下午",px(136).toFloat(),y+px(2),paint)
+                    }
                 }
             }
             override fun dispatchDraw(canvas:Canvas) {
@@ -65,7 +79,7 @@ internal class CalendarDayTimeline(context: Context, date: LocalDate, events: Li
         }
         val scroll=ScrollView(context)
         scroll.addView(grid,LayoutParams.MATCH_PARENT,px(24*160+72)); addView(scroll,LayoutParams.MATCH_PARENT,px(1708))
-        val hour=if(date==LocalDate.now(zone)) LocalTime.now(zone).hour else (slots.firstOrNull()?.start ?: 540)/60
+        val hour=if(slots.isEmpty() || date==LocalDate.now(zone)) LocalTime.now(zone).hour else slots.first().start/60
         scroll.post { scroll.scrollTo(0,px(maxOf(0,hour-6)*160)) }
     }
 }

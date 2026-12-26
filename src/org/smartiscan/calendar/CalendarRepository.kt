@@ -239,8 +239,12 @@ class CalendarRepository(context: Context) {
             .withValue(R.METHOD,if(local) R.METHOD_DEFAULT else R.METHOD_ALERT).withValue(R.MINUTES,m).build())
         draft.attendees?.let { guests ->
             require(!local && guests.size<=100)
-            if(replace) remove(A.CONTENT_URI,"attendeeRelationship="+A.RELATIONSHIP_ATTENDEE)
-            for(mail in guests.distinct()) {
+            // Leave unchanged rows intact, including replies already received from guests.
+            val existing=if(replace && id!=null) guests(id).toSet() else emptySet()
+            for(mail in existing-guests.toSet()) add(Op.newDelete(A.CONTENT_URI)
+                .withSelection("event_id=? AND attendeeRelationship=? AND attendeeEmail=?",
+                    arrayOf(id.toString(),A.RELATIONSHIP_ATTENDEE.toString(),mail)).build())
+            for(mail in guests.distinct()-existing) {
                 require(android.util.Patterns.EMAIL_ADDRESS.matcher(mail).matches())
                 add(Op.newInsert(A.CONTENT_URI).reference(A.EVENT_ID).withValue(A.ATTENDEE_EMAIL,mail)
                     .withValue(A.ATTENDEE_TYPE,A.TYPE_REQUIRED).withValue(A.ATTENDEE_RELATIONSHIP,A.RELATIONSHIP_ATTENDEE)
