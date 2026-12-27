@@ -350,12 +350,29 @@ class CalendarActivity : Activity() {
                 setOnClickListener { editor(null) }
             },69,15,90,90)
             bottom.place(icon("today","今","今天") { selected=LocalDate.now(zone); show(mode) },921,15,90,90)
-            listOf(CalendarMode.DAY,CalendarMode.WEEK,CalendarMode.MONTH).forEachIndexed { i,item ->
-                bottom.place(label("日周月"[i].toString(),34,if(mode==item) Color.WHITE else 0xff666666.toInt()).apply {
-                    background=panel(if(mode==item) 0xffb1b1b1.toInt() else Color.WHITE,5).apply { setStroke(px(1),0xffdddddd.toInt()) }
-                    setOnClickListener { show(item) }
-                },312+152*i,22,152,76)
+            val segments=FrameLayout(this).apply {
+                background=panel(Color.WHITE,16)
+                listOf(CalendarMode.DAY,CalendarMode.WEEK,CalendarMode.MONTH).forEachIndexed { i,item ->
+                    val selectedSegment = item == mode
+                    val segment=label("日周月"[i].toString(),34,if(selectedSegment) Color.WHITE else 0xff666666.toInt()).apply {
+                        if(selectedSegment) {
+                            background=GradientDrawable().apply {
+                                setColor(0xffb1b1b1.toInt())
+                                val r=px(16).toFloat()
+                                cornerRadii=when(i) {
+                                    0 -> floatArrayOf(r,r,0f,0f,0f,0f,r,r)
+                                    2 -> floatArrayOf(0f,0f,r,r,r,r,0f,0f)
+                                    else -> floatArrayOf(0f,0f,0f,0f,0f,0f,0f,0f)
+                                }
+                            }
+                        }
+                        setOnClickListener { show(item) }
+                    }
+                    addView(segment,FrameLayout.LayoutParams(px(152),MATCH_PARENT).apply { leftMargin=px(152*i) })
+                }
+                for(i in 1..2) addView(View(context).apply { setBackgroundColor(0xffdddddd.toInt()) },FrameLayout.LayoutParams(px(1),MATCH_PARENT).apply { leftMargin=px(152*i) })
             }
+            bottom.place(segments,312,22,456,76)
             root.addView(bottom,MATCH_PARENT,px(120))
         }
         setContentView(root)
