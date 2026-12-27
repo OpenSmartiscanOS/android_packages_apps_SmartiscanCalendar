@@ -244,13 +244,14 @@ class CalendarActivity : Activity() {
             }
         }
         val bar=FrameLayout(this).apply { setBackgroundColor(Color.WHITE); elevation=px(2).toFloat() }
-        fun icon(name:String,alt:String,desc:String,action:()->Unit): View {
+        fun icon(name:String,alt:String,desc:String,enabled:Boolean=true,action:()->Unit): View {
             val image=themes.getDrawable(when(name) {
                 "setting" -> "widget.titlebar.settings"
+                "today" -> "app.calendar.icon_today_"+(if(enabled) "normal" else "disabled")
                 else -> "app.calendar.icon_"+name+"_normal"
             })
             return (if(image!=null) ImageView(this).apply { setImageDrawable(image) } else label(alt,52)).apply {
-                contentDescription=desc; setOnClickListener { action() }
+                contentDescription=desc; isEnabled=enabled; setOnClickListener { action() }
             }
         }
         val title=when(mode) {
@@ -284,7 +285,7 @@ class CalendarActivity : Activity() {
                 for(i in 1..2) addView(View(context).apply { setBackgroundColor(0xffdddddd.toInt()) },FrameLayout.LayoutParams(px(1),MATCH_PARENT).apply { leftMargin=px(152*i) })
             }
             bar.place(segments,312,22,456,76)
-            bar.place(icon("today","今","今天") { selected=LocalDate.now(zone); show(previous) },975,15,90,90)
+            bar.place(icon("today","今","今天",enabled=selected!=LocalDate.now(zone)) { selected=LocalDate.now(zone); show(previous) },975,15,90,90)
         } else bar.place(label(title,45).apply {
             paint.isFakeBoldText=true
             if (mainMode) {
@@ -366,7 +367,7 @@ class CalendarActivity : Activity() {
                 }
                 setOnClickListener { editor(null) }
             },69,15,90,90)
-            bottom.place(icon("today","今","今天") { selected=LocalDate.now(zone); show(mode) },921,15,90,90)
+            bottom.place(icon("today","今","今天",enabled=selected!=LocalDate.now(zone)) { selected=LocalDate.now(zone); show(mode) },921,15,90,90)
             val segments=FrameLayout(this).apply {
                 background=panel(Color.WHITE,16)
                 listOf(CalendarMode.DAY,CalendarMode.WEEK,CalendarMode.MONTH).forEachIndexed { i,item ->
