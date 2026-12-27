@@ -261,12 +261,29 @@ class CalendarActivity : Activity() {
             CalendarMode.ACCOUNTS -> "账户设置"
         }
         if(mode==CalendarMode.LIST) {
-            listOf("邀请","未完成","已完成").forEachIndexed { i,text ->
-                bar.place(label(text,33,if(i==listTab) Color.WHITE else 0xff666666.toInt()).apply {
-                    background=panel(if(i==listTab) 0xffb1b1b1.toInt() else Color.WHITE,5)
-                    setOnClickListener { listTab=i; render() }
-                },312+152*i,22,152,76)
+            val segments=FrameLayout(this).apply {
+                background=panel(Color.WHITE,16)
+                listOf("邀请","未完成","已完成").forEachIndexed { i,text ->
+                    val selectedSegment = i == listTab
+                    val segment=label(text,33,if(selectedSegment) Color.WHITE else 0xff666666.toInt()).apply {
+                        if(selectedSegment) {
+                            background=GradientDrawable().apply {
+                                setColor(0xffb1b1b1.toInt())
+                                val r=px(16).toFloat()
+                                cornerRadii=when(i) {
+                                    0 -> floatArrayOf(r,r,0f,0f,0f,0f,r,r)
+                                    2 -> floatArrayOf(0f,0f,r,r,r,r,0f,0f)
+                                    else -> floatArrayOf(0f,0f,0f,0f,0f,0f,0f,0f)
+                                }
+                            }
+                        }
+                        setOnClickListener { listTab=i; render() }
+                    }
+                    addView(segment,FrameLayout.LayoutParams(px(152),MATCH_PARENT).apply { leftMargin=px(152*i) })
+                }
+                for(i in 1..2) addView(View(context).apply { setBackgroundColor(0xffdddddd.toInt()) },FrameLayout.LayoutParams(px(1),MATCH_PARENT).apply { leftMargin=px(152*i) })
             }
+            bar.place(segments,312,22,456,76)
             bar.place(icon("today","今","今天") { selected=LocalDate.now(zone); show(previous) },975,15,90,90)
         } else bar.place(label(title,45).apply {
             paint.isFakeBoldText=true
