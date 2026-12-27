@@ -1,6 +1,7 @@
 package org.smartiscan.calendar.tests
 
 import org.smartiscan.calendar.*
+import android.content.Intent
 import android.content.ContentValues
 import android.content.ContentUris
 import android.provider.ContactsContract as Contacts
@@ -118,6 +119,34 @@ class CalendarDataTest:android.test.InstrumentationTestCase() {
             contactWrite { resolver.delete(raw,null,null) }
             repo.removeLocalCalendar(repo.listCalendars(true).single { it.id==target })
         }
+    }
+    fun testReplyDraft()=fixture { cal ->
+        val start=Instant.parse("2027-02-10T01:00:00Z").toEpochMilli()
+        val id=repo.insertEvent(EventDraft(cal,"P43 reply",start,start+3600000))
+        assertNull(QuickResponse.load(ctx,id))
+        fun guest(email:String,status:Int) {
+            assertNotNull(resolver.insert(Contract.Attendees.CONTENT_URI,ContentValues().apply {
+                put(Contract.Attendees.EVENT_ID,id)
+                put(Contract.Attendees.ATTENDEE_EMAIL,email)
+                put(Contract.Attendees.ATTENDEE_STATUS,status)
+                put(Contract.Attendees.ATTENDEE_RELATIONSHIP,Contract.Attendees.RELATIONSHIP_ATTENDEE)
+            }))
+        }
+        guest("declined@example.org",Contract.Attendees.ATTENDEE_STATUS_DECLINED)
+        guest("guest@example.org",Contract.Attendees.ATTENDEE_STATUS_ACCEPTED)
+        guest("GUEST@example.org",Contract.Attendees.ATTENDEE_STATUS_DECLINED)
+        guest("bad address",Contract.Attendees.ATTENDEE_STATUS_ACCEPTED)
+        val response=checkNotNull(QuickResponse.load(ctx,id))
+        val draft=response.draft("P43 response")
+        assertEquals(Intent.ACTION_SENDTO,draft.action)
+        assertEquals("mailto",draft.scheme)
+        assertEquals(listOf("guest@example.org"),draft.getStringArrayExtra(Intent.EXTRA_EMAIL)?.toList())
+        assertEquals(listOf("declined@example.org"),draft.getStringArrayExtra(Intent.EXTRA_CC)?.toList())
+        assertEquals("P43 reply",draft.getStringExtra(Intent.EXTRA_SUBJECT))
+        assertEquals("P43 response",draft.getStringExtra(Intent.EXTRA_TEXT))
+        assertFalse(response.draft(null).hasExtra(Intent.EXTRA_TEXT))
+        repo.deleteEvent(id)
+        assertNull(QuickResponse.load(ctx,id))
     }
     fun testAlarm()=fixture { cal ->
         val nm=ctx.getSystemService(NotificationManager::class.java)

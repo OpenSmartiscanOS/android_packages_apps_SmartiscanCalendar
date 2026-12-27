@@ -123,6 +123,11 @@ object CalendarReminderScheduler {
             .setContentTitle(e.title).setContentText(e.location.ifBlank { "日程提醒" }).setContentIntent(open).setAutoCancel(true)
             .addAction(Notification.Action.Builder(null as android.graphics.drawable.Icon?,"稍后 10 分钟",pending(ctx,key,SNOOZE)).build())
             .addAction(Notification.Action.Builder(null as android.graphics.drawable.Icon?,"忽略",pending(ctx,key,DISMISS)).build())
+        if (runCatching { QuickResponse.load(ctx,e.id) }.getOrNull() != null) {
+            val reply=Intent(ctx,QuickResponseActivity::class.java).setData(ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI,e.id))
+            builder.addAction(Notification.Action.Builder(null as android.graphics.drawable.Icon?,"快速回复",
+                PendingIntent.getActivity(ctx,0,reply,PendingIntent.FLAG_IMMUTABLE)).setAuthenticationRequired(true).build())
+        }
         if(mode==0 && manager.canUseFullScreenIntent()) builder.setFullScreenIntent(open,true)
         manager.notify(key,ID,builder.build())
     }

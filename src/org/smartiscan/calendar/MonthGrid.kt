@@ -36,23 +36,28 @@ internal class MonthGrid(context: Context, selected: LocalDate, weekStart: Local
         setTextSize(TypedValue.COMPLEX_UNIT_PX, Design.textPx(context, size))
         typeface=Fonts.typeface(context, Fonts.WEIGHT_MEDIUM); includeFontPadding=false
     }
+    fun offsetRows(dx: Float) {
+        for (i in 1 until childCount) getChildAt(i).translationX = dx
+    }
     private var downX=0f
     private var downY=0f
     override fun onInterceptTouchEvent(e:MotionEvent):Boolean {
+        if (!isEnabled) return true
         if(e.actionMasked==MotionEvent.ACTION_DOWN) { downX=e.x; downY=e.y; parent.requestDisallowInterceptTouchEvent(true) }
         return e.actionMasked==MotionEvent.ACTION_MOVE && maxOf(kotlin.math.abs(e.x-downX),kotlin.math.abs(e.y-downY))>px(18)
     }
     override fun onTouchEvent(e:MotionEvent):Boolean {
+        if (!isEnabled) return true
         if(e.actionMasked==MotionEvent.ACTION_UP) {
             val x=e.x-downX; val y=e.y-downY
             if(kotlin.math.abs(x)>maxOf(px(90).toFloat(),kotlin.math.abs(y))) {
-                animate().translationX(if(x>0)width.toFloat() else -width.toFloat()).setDuration(200).setInterpolator(android.view.animation.DecelerateInterpolator()).withEndAction { move(if(x>0)-1 else 1) }.start()
-            } else if(kotlin.math.abs(y)>px(90)) fold(y<0)
+                move(if(x>0) -1 else 1)
+            } else if(kotlin.math.abs(y)>px(90) && compact != (y<0)) fold(y<0)
         }
         return true
     }
     init {
-        orientation=VERTICAL; setBackgroundColor(0xfffbfbfb.toInt()); setPadding(px(30),0,px(30),px(32))
+        orientation=VERTICAL; setPadding(px(30),0,px(30),px(32))
         val now=LocalDate.now(zone)
         val first=selected.withDayOfMonth(1)
         val offset=(first.dayOfWeek.value-firstDay.value+7)%7
@@ -73,7 +78,10 @@ internal class MonthGrid(context: Context, selected: LocalDate, weekStart: Local
             addView(strip,LayoutParams.MATCH_PARENT,px(if(row<0)80 else 147))
             for(col in 0..6) {
                 val slot=if(row<0 || col==6) LayoutParams(0,LayoutParams.MATCH_PARENT,1f) else LayoutParams(px(146),LayoutParams.MATCH_PARENT)
-                if(row<0) { strip.addView(label("周"+"日一二三四五六"[(firstDay.value+col)%7],30f,ink),slot); continue }
+                if(row<0) { strip.addView(label("周"+"日一二三四五六"[(firstDay.value+col)%7],30f,ink).apply {
+                    typeface=Fonts.typeface(context,Fonts.WEIGHT_BOLD)
+                    translationY=px(2).toFloat()
+                },slot); continue }
                 val date=start.plusDays((row*7+col).toLong()); val active=date==selected; val current=compact || date.month==selected.month
                 val lunar=if(showLunar) lunarDate(date) else null
                 val subtitle=if(showLunar) festival(date,lunar) ?: lunar?.let { if(it.day==1) it.monthName else it.dayName }.orEmpty() else ""
@@ -84,10 +92,12 @@ internal class MonthGrid(context: Context, selected: LocalDate, weekStart: Local
                         active -> theme.getDrawable("app.calendar.calendar_month_view_day_focused")
                         else -> null
                     }
+                    // A11 monthbyweek_h/v extend the nine-patch past the cell's clip bounds.
+                    background=background?.let { android.graphics.drawable.InsetDrawable(it,-px(3),-px(4),-px(3),-px(4)) }
                     if(background==null) background=GradientDrawable().apply {
                         if(active) colors=intArrayOf(0xff7194f9.toInt(),0xff4d74f5.toInt())
                         else setColor(if(current)Color.WHITE else 0xfffafafa.toInt())
-                        setStroke(px(1),if(active)0xff456eef.toInt() else 0xffe7e8ea.toInt())
+                        setStroke(px(1),if(active)0xff456eef.toInt() else 0xffe8e9eb.toInt())
                     }
                     setPadding(0,0,0,0); contentDescription=date.toString()+" 周"+"一二三四五六日"[date.dayOfWeek.value-1]+" "+subtitle+marker+if(date==now) " 今天" else ""; isSelected=active
                     fun add(v:View,x:Int,y:Int,w:Int,h:Int)=addView(v,FrameLayout.LayoutParams(px(w),px(h)).apply { leftMargin=px(x); topMargin=px(y) })
@@ -98,8 +108,8 @@ internal class MonthGrid(context: Context, selected: LocalDate, weekStart: Local
                             else label("●",16f,if(active)Color.WHITE else Color.RED)
                         add(dot,115,12,18,18)
                     }
-                    add(label(date.dayOfMonth.toString(),48f,if(active)Color.WHITE else if(current)ink else faded).apply { paint.isFakeBoldText=active },0,41,146,63)
-                    add(label(subtitle,20f,if(active)Color.WHITE else if(current)lunarInk else faded),0,104,146,34)
+                    add(label(date.dayOfMonth.toString(),48f,if(active)Color.WHITE else if(current)ink else faded).apply { paint.isFakeBoldText=active },1,41,146,63)
+                    add(label(subtitle,18f,if(active)Color.WHITE else if(current)lunarInk else faded).apply { paint.isFakeBoldText=active },1,106,146,34)
                     if(date.year in 1900..2050) setOnClickListener { choose(date) }
                 }
                 strip.addView(cell,slot)

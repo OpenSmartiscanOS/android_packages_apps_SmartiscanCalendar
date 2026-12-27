@@ -20,9 +20,12 @@ import java.util.Calendar
 import org.smartiscan.sdk.theme.ThemeManager
 import org.smartiscan.sdk.weather.WeatherContract
 import org.smartiscan.ui.Design
+import org.smartiscan.ui.Fonts
 import org.smartiscan.ui.PageBackground
 import org.smartiscan.ui.SolarCalendar
 import org.smartiscan.ui.app.MenuDialog
+import org.smartiscan.ui.app.TimePickerDialog as ReminderTimeDialog
+import org.smartiscan.ui.widget.NumberPicker as RepeatWheel
 import org.smartiscan.ui.widget.ListItem
 import org.smartiscan.ui.widget.ListItem.GroupPosition
 import org.smartiscan.ui.widget.ListItemCheck
@@ -30,7 +33,6 @@ import org.smartiscan.ui.widget.ListItemSwitch
 import org.smartiscan.ui.widget.ListItemText
 import org.smartiscan.ui.widget.TextField
 import org.smartiscan.ui.widget.LunarDate
-import org.smartiscan.ui.widget.SwitchButton
 
 private enum class CalendarMode { MONTH, WEEK, DAY, LIST, SETTINGS, ACCOUNTS }
 
@@ -168,7 +170,33 @@ class CalendarActivity : Activity() {
         if(mainMode) previous=mode
         mode=next; events=emptyList(); render(); refreshData()
     }
+    private var pager: CalendarPager? = null
+    private var calendarTitle: TextView? = null
+    private var calendarBody: ScrollView? = null
+
+    private fun monthTitle(): String = selected.year.toString()+"年"+selected.monthValue+"月"+
+        if (mode==CalendarMode.WEEK) weekLabel() else ""
+
+    // A queued click belongs to the toolbar, even while the previous month finishes
+    // loading. Replace only the agenda, never the view handling the next tap.
+    private fun updateAgenda() {
+        val body=calendarBody ?: return render()
+        if (pager?.isTurning == true) return // the last animation will request fresh data
+        calendarTitle?.text=monthTitle()
+        body.removeAllViews()
+        body.addView(agenda(),MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT)
+    }
+
+    private fun finishTurn(date:LocalDate) {
+        selected=date
+        events=emptyList()
+        weather=null
+        calendarBody?.scrollTo(0,0)
+        updateAgenda()
+        refreshData()
+    }
     private fun move(n:Long) {
+        pager?.let { it.turn(n); return }
         val next=when(mode) { CalendarMode.MONTH->selected.plusMonths(n); CalendarMode.WEEK->selected.plusWeeks(n); else->selected.plusDays(n) }
         if(next.year in 1900..2050) { selected=next; show(mode) }
     }
@@ -197,13 +225,17 @@ class CalendarActivity : Activity() {
             }
             mainExecutor.execute {
                 if(ticket==generation && !isDestroyed && !isFinishing) loaded.onSuccess {
-                    calendars=it.first; events=it.second; weather=it.third; render()
+                    calendars=it.first; events=it.second; weather=it.third
+                    if (calendarBody != null) updateAgenda() else render()
                 }.onFailure { message("无法读取日历") }
             }
         }
     }
     private fun weekLabel()=if(prefs.getBoolean("yearWeek",false)) "第"+selected.get(week.weekOfYear())+"周" else "第"+selected.get(week.weekOfMonth())+"周"
     private fun render() {
+        pager = null
+        calendarBody = null
+        calendarTitle = null
         val root=column().apply {
             background=PageBackground.create(context)
             setOnApplyWindowInsetsListener { view,insets ->
@@ -221,10 +253,8 @@ class CalendarActivity : Activity() {
                 contentDescription=desc; setOnClickListener { action() }
             }
         }
-        val month=selected.year.toString()+"年"+selected.monthValue+"月"
         val title=when(mode) {
-            CalendarMode.MONTH -> month
-            CalendarMode.WEEK -> month+weekLabel()
+            CalendarMode.MONTH,CalendarMode.WEEK -> monthTitle()
             CalendarMode.DAY -> selected.monthValue.toString()+"月"+selected.dayOfMonth+"日"
             CalendarMode.LIST -> "任务列表"
             CalendarMode.SETTINGS -> "设置"
@@ -238,12 +268,52 @@ class CalendarActivity : Activity() {
                 },312+152*i,22,152,76)
             }
             bar.place(icon("today","今","今天") { selected=LocalDate.now(zone); show(previous) },975,15,90,90)
-        } else bar.place(label(title,45).apply { paint.isFakeBoldText=true },if(mainMode)350 else 150,0,if(mainMode)380 else 780,120)
+        } else bar.place(label(title,45).apply {
+            paint.isFakeBoldText=true
+            if (mainMode) {
+                if (mode != CalendarMode.DAY) calendarTitle=this
+                translationY = -px(1).toFloat()
+                translationX = -px(2).toFloat()
+                textScaleX = 1.02f
+            }
+        },if(mainMode)350 else 150,0,if(mainMode)380 else 780,120)
         if(mainMode) {
             bar.place(icon("setting","⚙","设置") { show(CalendarMode.SETTINGS) },15,15,90,90)
             bar.place(icon("menu","☰","任务列表") { show(CalendarMode.LIST) },975,15,90,90)
-            bar.place(label("‹",62).apply { setOnClickListener { move(-1) } },295,0,55,120)
-            bar.place(label("›",62).apply { setOnClickListener { move(1) } },730,0,55,120)
+            val unit = when(mode) { CalendarMode.MONTH -> "月"; CalendarMode.WEEK -> "周"; else -> "日" }
+            for (step in listOf(-1L,1L)) {
+                val next = step > 0
+                val arrow = themes.getDrawable("widget.list.arrow")
+                val button = if (arrow == null) label(if(next) "›" else "‹",62) else ImageView(this).apply {
+                    setImageDrawable(arrow)
+                    rotation = if (next) 0f else 180f
+                    scaleX = 1.12f; scaleY = 1.1f
+                    setColorFilter(0xff999999.toInt())
+                }
+                button.contentDescription = (if(next) "往后一" else "往前一") + unit
+                button.setOnClickListener { move(step) }
+                // Track this press independently. A queued release from the last tap must
+                // not clear the next tap before its UP arrives during a grid relayout.
+                val slop=ViewConfiguration.get(this).scaledTouchSlop
+                var tracking=false
+                button.setOnTouchListener { view,event ->
+                    when (event.actionMasked) {
+                        MotionEvent.ACTION_DOWN -> tracking=true
+                        MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_POINTER_DOWN -> tracking=false
+                        MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP -> {
+                            if (event.x < -slop || event.x >= view.width + slop ||
+                                event.y < -slop || event.y >= view.height + slop) tracking=false
+                            if (event.actionMasked==MotionEvent.ACTION_UP) {
+                                if (tracking) view.performClick()
+                                tracking=false
+                            }
+                        }
+                    }
+                    view.isPressed=tracking
+                    true
+                }
+                bar.place(button,if(next)730 else 300,6,50,107)
+            }
         } else bar.place(if(mode==CalendarMode.SETTINGS) toolbarButton("complete","完成",::back) else toolbarButton("back","返回",::back),if(mode==CalendarMode.SETTINGS) 975 else 15,15,90,90)
         if(mode!=CalendarMode.LIST || !searching) root.addView(bar,MATCH_PARENT,px(120))
         val content=when(mode) {
@@ -252,7 +322,10 @@ class CalendarActivity : Activity() {
             CalendarMode.LIST -> listPage()
             else -> agenda()
         }
-        root.addView(ScrollView(this).apply { addView(content,MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT) },LinearLayout.LayoutParams(MATCH_PARENT,0,1f))
+        root.addView(ScrollView(this).apply {
+            if (pager != null) calendarBody=this
+            addView(content,MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT)
+        },LinearLayout.LayoutParams(MATCH_PARENT,0,1f))
         if(mode==CalendarMode.LIST && searching && searchText.isEmpty()) {
             val scroll=root.getChildAt(root.childCount-1) as ScrollView
             val shade=View(this).apply {
@@ -291,13 +364,19 @@ class CalendarActivity : Activity() {
         val visible=events.filter { prefs.getBoolean("showDone",false) || !marked(it,"done") }
         val today=visible.filter { it.occursOn(selected,zone) }.sortedByDescending { marked(it,"star") }
         if(mode==CalendarMode.DAY) {
-            addView(label(selected.year.toString()+"年"+selected.monthValue+"月"+weekLabel()+" 周"+"一二三四五六日"[selected.dayOfWeek.value-1]+if(showLunar) lunarDate(selected)?.let { "      农历："+it.yearName+"年 "+it.monthName+it.dayName+" "+festival(selected,it).orEmpty() }.orEmpty() else "",26),MATCH_PARENT,px(74))
+            addView(label(selected.year.toString()+"年"+selected.monthValue+"月"+weekLabel()+" 周"+"一二三四五六日"[selected.dayOfWeek.value-1]+if(showLunar) lunarDate(selected)?.let { "      农历："+it.yearName+"年 "+it.monthName+it.dayName+" "+festival(selected,it).orEmpty() }.orEmpty() else "",26).apply { translationY=px(4).toFloat(); textScaleX=1.014f },MATCH_PARENT,px(74))
             box(CalendarDayTimeline(context,selected,today,zone,weather,::details),1816)
         } else {
-            addView(MonthGrid(context,selected,weekStart,firstDay,mode==CalendarMode.WEEK,showLunar,
-                prefs.getBoolean("show_holidays",true),visible,zone,::move,{ show(if(it) CalendarMode.WEEK else CalendarMode.MONTH) }) {
-                selected=it; show(mode)
-            })
+            val weekly = mode == CalendarMode.WEEK
+            val startDay = firstDay
+            val showHolidays = prefs.getBoolean("show_holidays",true)
+            val pages = CalendarPager(context, selected, weekly, { date ->
+                val start = date.minusDays(date.get(week.dayOfWeek()).toLong()-1)
+                MonthGrid(context,date,start,startDay,weekly,showLunar,showHolidays,visible,zone,::move,
+                    { show(if(it) CalendarMode.WEEK else CalendarMode.MONTH) }) { selected=it; show(mode) }
+            }, ::finishTurn)
+            pager = pages
+            addView(pages, MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
             weather?.let { box(label(it,32).apply { background=panel() },120,30) }
             today.forEachIndexed { i,item -> box(eventRow(item),120,if(i==0 && weather==null)30 else 14) }
             val lunar=lunarDate(selected)
@@ -402,16 +481,26 @@ class CalendarActivity : Activity() {
         val dialog=Dialog(this,android.R.style.Theme_Material_Light_NoActionBar)
         val root=pageRoot()
         val top=FrameLayout(this).apply { setBackgroundColor(Color.WHITE) }
-        top.place(label("×",54).apply { contentDescription="取消"; setOnClickListener { dialog.dismiss() } },15,15,90,90)
-        top.place(label(if(info.accountName=="local") "本地账户" else info.displayName,44),150,0,780,120)
-        if(writable) top.place(label("✎",54).apply {
+        top.place(ImageView(this).apply {
+            setImageDrawable(themes.getDrawable("widget.menu.cancel") ?: getDrawable(android.R.drawable.ic_menu_close_clear_cancel))
+            contentDescription="取消"; setOnClickListener { dialog.dismiss() }
+        },15,15,90,90)
+        top.place(label(info.caption,45).apply {
+            paint.isFakeBoldText=true; isSingleLine=true; ellipsize=android.text.TextUtils.TruncateAt.END
+            setCompoundDrawablesWithIntrinsicBounds(dot(info.color),null,null,null); compoundDrawablePadding=px(15)
+        }.let { text -> FrameLayout(this).apply {
+            addView(text,FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,MATCH_PARENT,Gravity.CENTER))
+        } },145,0,760,120)
+        val editButton=ImageView(this).apply {
+            setImageDrawable(themes.getDrawable("app.calendar.icon_edit_normal") ?: getDrawable(android.R.drawable.ic_menu_edit))
             contentDescription="编辑"; setOnClickListener {
                 dialog.dismiss()
                 if(item.repeats) AlertDialog.Builder(context).setTitle("编辑重复日程").setItems(arrayOf("仅此日程","整个重复日程")) { _,index ->
                     if(index==0) editor(item,single=true) else runTask({ repository.event(item.id) }) { if(it!=null) editor(it) }
                 }.show() else editor(item)
             }
-        },975,15,90,90)
+        }
+        if(writable) top.place(editButton,975,15,90,90)
         root.addView(top,MATCH_PARENT,px(120))
         val form=column().apply {
             val head=FrameLayout(context)
@@ -424,7 +513,24 @@ class CalendarActivity : Activity() {
             val fmt=DateTimeFormatter.ofPattern(if(item.allDay) "yyyy年M月d日 E" else "yyyy年M月d日 E ah:mm",java.util.Locale.CHINA)
             val start=item.beginMillis.inZone(tz)
             val finish=(item.endMillis-if(item.allDay) DAY_MS else 0L).inZone(tz)
-            for((name,value) in listOf("起始时间" to start.format(fmt),"终止时间" to finish.format(fmt),"全天" to if(item.allDay) "是" else "否","地点" to item.location,"备注" to item.description)) {
+            for((name,value) in listOf("起始时间" to start,"终止时间" to finish)) {
+                box(ListItemText(context).apply {
+                    setTitle(name); getTitleView().setTextSize(TypedValue.COMPLEX_UNIT_PX,Design.textPx(context,45f))
+                    val forecast=weather?.takeIf { value.toLocalDate()==selected && selected==LocalDate.now(zone) }
+                    setSubtitle(value.format(fmt)+if(forecast==null) "" else "\n$forecast")
+                    getSubtitleView().apply {
+                        maxLines=2; gravity=Gravity.END; setPadding(0,0,px(5),0); setTextColor(0xff5079d9.toInt())
+                    }
+                    if(!writable) setArrowVisible(false)
+                    if(writable) setOnClickListener { editButton.performClick() }
+                },150)
+            }
+            box(ListItemSwitch(context).apply {
+                setTitle("全天"); setChecked(item.allDay); getSwitch().isClickable=false
+                if(writable) setOnClickListener { editButton.performClick() }
+            },150)
+            groupRows()
+            for((name,value) in listOf("地点" to item.location,"备注" to item.description)) {
                 if(value.isBlank()) continue
                 box(LinearLayout(context).apply {
                     background=panel(); setPadding(px(45),0,px(45),0)
@@ -433,7 +539,10 @@ class CalendarActivity : Activity() {
                 },150)
             }
             fun action(text:String,gap:Int,color:Int=Color.WHITE,click:()->Unit)=label(text,42,if(color==Color.WHITE) 0xff666666.toInt() else Color.WHITE).also {
-                it.background=panel(color); it.setOnClickListener { click() }; box(it,150,gap)
+                val style=if(color==Color.WHITE) "white" else "red"
+                it.background=themes.getDrawable("widget.button.long.$style") ?: panel(color)
+                it.setPadding(0,0,0,0); it.paint.isFakeBoldText=true
+                it.setOnClickListener { click() }; box(it,150,gap)
             }
             val today=LocalDate.now(zone)
             if(writable) action("移动到今天",35) {
@@ -445,6 +554,12 @@ class CalendarActivity : Activity() {
             }.apply { isEnabled=start.toLocalDate()!=today; if(!isEnabled) alpha=.35f }
             action(if(marked(item,"done")) "标记未完成" else "标记完成",123) { dialog.dismiss(); toggleMark(item,"done") }
             action("分享",50) { share(item) }
+            if (!info.local) runTask({ QuickResponse.load(context,item.id) != null }) { available ->
+                if (available && dialog.isShowing) action("快速回复",50) {
+                    startActivity(Intent(context,QuickResponseActivity::class.java)
+                        .setData(android.content.ContentUris.withAppendedId(Contract.Events.CONTENT_URI,item.id)))
+                }
+            }
             if(writable) action("删除",50,0xffe95f56.toInt()) { deleteEvent(item) { dialog.dismiss() } }
         }
         root.addView(ScrollView(this).apply { addView(form) })
@@ -527,6 +642,7 @@ class CalendarActivity : Activity() {
         box(ListItemText(context).apply {
             setTitle(name)
             setSubtitle(value)
+            getSubtitleView().setTextColor(0xff5079d9.toInt())
             setOnClickListener { action() }
         },150,gap)
     }
@@ -546,13 +662,6 @@ class CalendarActivity : Activity() {
                 else -> GroupPosition.MIDDLE
             }
         }
-    }
-    private fun switchRow(name:String,control:SwitchButton)=LinearLayout(this).apply {
-        gravity=Gravity.CENTER_VERTICAL; background=panel(); setPadding(px(45),0,px(30),0)
-        addView(label(name,42,0xff444444.toInt()).apply { gravity=Gravity.CENTER_VERTICAL },LinearLayout.LayoutParams(0,MATCH_PARENT,1f))
-        control.contentDescription=name
-        addView(control,ViewGroup.LayoutParams.WRAP_CONTENT,ViewGroup.LayoutParams.WRAP_CONTENT)
-        setOnClickListener { control.performClick() }
     }
     private fun LinearLayout.toggle(name:String,key:String,default:Boolean) {
         box(ListItemSwitch(context).apply {
@@ -576,24 +685,171 @@ class CalendarActivity : Activity() {
         dialog.show()
         dialog.window?.decorView?.windowInsetsController?.setSystemBarsAppearance(WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS,WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS)
     }
-    private fun choicePage(name:String,items:List<String>,index:Int,left:Boolean=false,extra:View?=null,onChoice:(Int)->Unit) {
+    private fun choicePage(name:String,items:List<String>,index:Int,left:Boolean=false,extra:View?=null,
+                           onChoice:(Int,Dialog)->Unit) {
         val body=column()
-        val choices=column().apply { background=panel() }
-        body.addView(choices,LinearLayout.LayoutParams(MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(px(30),px(35),px(30),0) })
         lateinit var dialog:Dialog
         items.forEachIndexed { i,text ->
-            val row=FrameLayout(this)
-            val x=if(left)108 else 45
-            row.place(label(text,42,0xff444444.toInt()).apply { gravity=Gravity.CENTER_VERTICAL },x,0,900,150)
-            if(i==index) row.place(label("✓",45,0xff527beb.toInt()).apply { contentDescription="已选中" },if(left)0 else 918,30,108,90)
-            if(left && i==items.lastIndex) row.place(label("›",54,Color.LTGRAY),945,30,75,90)
-            if(i>0) row.place(View(this).apply { setBackgroundColor(0xffeeeeee.toInt()) },0,0,1020,1)
-            row.setOnClickListener { dialog.dismiss(); onChoice(i) }
-            choices.addView(row,MATCH_PARENT,px(150))
+            val row = if (!left) ListItemCheck(this).apply {
+                setTitle(text)
+                isChecked=i==index
+            } else FrameLayout(this).apply {
+                val position=when(i) { 0->"top"; items.lastIndex->"bottom"; else->"mid" }
+                background=themes.getDrawable("widget.list.bg.$position") ?: panel()
+                setPadding(0,0,0,0)
+                place(label(text,45,0xff333333.toInt()).apply { gravity=Gravity.CENTER_VERTICAL },108,0,837,150)
+                if(i==index) {
+                    val check = themes.getDrawable("widget.list.check")
+                    val mark = if (check==null) label("✓",45,0xff5079d9.toInt()) else ImageView(context).apply { setImageDrawable(check) }
+                    mark.contentDescription="已选中"
+                    place(mark,0,30,108,90)
+                }
+                if(i==items.lastIndex) place(ImageView(context).apply { setImageDrawable(themes.getDrawable("widget.list.arrow")) },950,30,55,90)
+            }
+            row.setOnClickListener { onChoice(i,dialog) }
+            body.box(row,150,if(i==0)35 else 0)
         }
-        if(extra!=null) body.addView(extra)
+        body.groupRows()
+        extra?.let { body.addView(it) }
         dialog=subpage(name,ScrollView(this).apply { addView(body) })
     }
+
+    private fun offsetLabel(zone:ZoneId,at:LocalDateTime):String {
+        val minutes=zone.rules.getOffset(at).totalSeconds/60
+        val magnitude=kotlin.math.abs(minutes)
+        return "GMT"+(if(minutes<0) "-" else "+")+(magnitude/60)+":"+(magnitude%60).toString().padStart(2,'0')
+    }
+
+    private fun selectZone(current: ZoneId, at: LocalDateTime, choose: (ZoneId)->Unit) {
+        val filter=EditText(this).apply {
+            setSingleLine(); contentDescription="搜索框"; setPadding(px(90),0,px(15),0)
+            background=panel(0xfff5f5f5.toInt(),40)
+        }
+        val list=ListView(this).apply {
+            isVerticalScrollBarEnabled=false
+            setBackgroundColor(0xfffafafa.toInt())
+            divider=android.graphics.drawable.ColorDrawable(0xffeeeeee.toInt()); dividerHeight=px(2)
+        }
+        val body=column().apply {
+            addView(FrameLayout(context).apply {
+                setBackgroundColor(Color.WHITE); place(filter,15,21,1050,78)
+                place(label("⚲",62,Color.GRAY).apply { rotation=-45f; importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO },30,19,60,78)
+            },MATCH_PARENT,px(120))
+            addView(list,MATCH_PARENT,MATCH_PARENT)
+        }
+        val dialog=subpage("选择时区",body)
+        runTask({
+            // Use the phone's featured cities first. Other Android zones remain selectable by ID.
+            val cities=linkedMapOf(
+                "Asia/Shanghai" to "中国标准时间 (北京)", "Asia/Hong_Kong" to "香港时间 (香港)",
+                "Asia/Irkutsk" to "伊尔库茨克时间 (伊尔库茨克)", "Asia/Kuala_Lumpur" to "吉隆坡",
+                "Australia/Perth" to "佩思", "Asia/Taipei" to "台北时间 (台北)", "Asia/Seoul" to "首尔",
+                "Asia/Tokyo" to "日本时间 (东京)", "Asia/Yakutsk" to "雅库茨克时间 (雅库茨克)",
+                "Australia/Adelaide" to "阿德莱德", "Australia/Darwin" to "达尔文", "Australia/Brisbane" to "布里斯班",
+                "Australia/Hobart" to "霍巴特", "Australia/Sydney" to "悉尼",
+                "Asia/Vladivostok" to "海参崴时间 (符拉迪沃斯托克)", "Pacific/Guam" to "关岛",
+                "Pacific/Auckland" to "奥克兰", "Pacific/Fiji" to "斐济", "Pacific/Tongatapu" to "东加塔布")
+            val ids=ZoneId.getAvailableZoneIds()
+            val zones=(cities.keys.filter { it in ids }+(ids-cities.keys).sorted()).map { ZoneId.of(it) }
+            val sorted=zones.sortedWith(compareBy<ZoneId> { it.id !in cities }.thenBy { it.rules.getOffset(at).totalSeconds })
+            val names=android.icu.text.TimeZoneNames.getInstance(java.util.Locale.CHINA)
+            (listOf(current)+(sorted-current)).map { zone ->
+                val city=cities[zone.id] ?: names.getExemplarLocationName(zone.id)?.let { "$it ($zone)" } ?: zone.id
+                Triple(zone, city, offsetLabel(zone,at))
+            }
+        }) { rows ->
+            if (!dialog.isShowing) return@runTask
+            fun refresh(query:String) {
+                val matches=rows.filter { (zone,city,offset) ->
+                    city.contains(query,true) || zone.id.contains(query,true) || offset.contains(query,true)
+                }
+                list.adapter=object:BaseAdapter() {
+                    override fun getCount()=matches.size
+                    override fun getItem(position:Int)=matches[position]
+                    override fun getItemId(position:Int)=position.toLong()
+                    override fun getView(position:Int,convert:View?,parent:ViewGroup):View {
+                        val (zone,city,offset)=getItem(position)
+                        val row=convert as? FrameLayout ?: FrameLayout(parent.context).apply {
+                            layoutParams=AbsListView.LayoutParams(MATCH_PARENT,px(150))
+                            place(label("",45,0xff333333.toInt()).apply {
+                                typeface=Fonts.typeface(context,Fonts.WEIGHT_REGULAR)
+                                includeFontPadding=true
+                                gravity=Gravity.CENTER_VERTICAL; isSingleLine=true; ellipsize=android.text.TextUtils.TruncateAt.END
+                            },45,21,882,61)
+                            place(label("",34,0xff969696.toInt()).apply {
+                                typeface=Fonts.typeface(context,Fonts.WEIGHT_REGULAR)
+                                includeFontPadding=true; gravity=Gravity.CENTER_VERTICAL
+                            },45,82,882,46)
+                            place(ImageView(context).apply { setImageDrawable(themes.getDrawable("widget.list.check")) },927,30,108,90)
+                        }
+                        (row.getChildAt(0) as TextView).text=city
+                        (row.getChildAt(1) as TextView).text=offset
+                        row.getChildAt(2).visibility=if(zone==current) View.VISIBLE else View.GONE
+                        return row
+                    }
+                }
+                list.setOnItemClickListener { _,_,i,_ -> choose(matches[i].first); dialog.dismiss() }
+            }
+            filter.addTextChangedListener(object:android.text.TextWatcher {
+                override fun beforeTextChanged(s:CharSequence?,a:Int,b:Int,c:Int) {}
+                override fun onTextChanged(s:CharSequence?,a:Int,b:Int,c:Int) {}
+                override fun afterTextChanged(s:android.text.Editable?) { refresh(s.toString().trim()) }
+            })
+            refresh(filter.text.toString().trim())
+        }
+    }
+
+    private fun customRepeat(rule:String?, done:(String)->Unit) {
+        val freq=listOf("DAILY","WEEKLY","MONTHLY","YEARLY")
+        val fields=rule.orEmpty().split(';').associate { it.substringBefore('=') to it.substringAfter('=') }
+        val sheet=Dialog(this,android.R.style.Theme_DeviceDefault_Light_Dialog_NoActionBar)
+        val root=FrameLayout(this)
+        val bar=FrameLayout(this).apply {
+            background=themes.getDrawable("widget.menu.titlebar.bg") ?: panel()
+            setPadding(0,0,0,0)
+            place(label("设定重复周期",34).apply { paint.isFakeBoldText=true },120,0,840,120)
+        }
+        root.place(bar,0,0,1080,120)
+        root.place(View(this).apply {
+            background=themes.getDrawable("widget.picker.bg") ?: panel()
+        },0,120,1080,555)
+        fun wheel(max:Int,min:Int,initial:Int) = RepeatWheel(this).apply {
+            maxValue=max; minValue=min
+            setTextSize(px(40),px(45))
+            setTextColor(0xffb3b3b5.toInt(),0xff55585c.toInt())
+            setValue(initial)
+        }
+        val count=wheel(100,1,fields["INTERVAL"]?.toIntOrNull()?.coerceIn(1,100) ?: 2)
+        val unit=wheel(3,0,freq.indexOf(fields["FREQ"]).coerceAtLeast(0)).apply {
+            displayedValues=arrayOf("天","周","月","年")
+        }
+        root.place(count,0,120,538,550)
+        root.place(View(this).apply { setBackgroundColor(themes.getColor("widget.picker.divider",0x0c000000)) },538,120,3,550)
+        root.place(unit,541,120,539,550)
+        root.place(View(this).apply { background=themes.getDrawable("widget.titlebar.shadow") },0,120,1080,38)
+        fun button(key:String,title:String,x:Int,action:()->Unit) {
+            val icon=themes.getDrawable("widget.menu.$key")
+            val view=if(icon==null) label(title,32) else ImageView(this).apply { setImageDrawable(icon) }
+            view.contentDescription=title
+            view.setOnClickListener { sheet.dismiss(); action() }
+            bar.place(view,x,15,90,90)
+        }
+        button("cancel","取消",15) {}
+        button("complete","完成",975) {
+            done("FREQ="+freq[unit.getValue()]+";INTERVAL="+count.getValue())
+        }
+        sheet.setContentView(root)
+        sheet.window?.apply {
+            setBackgroundDrawableResource(android.R.color.transparent)
+            setWindowAnimations(android.R.style.Animation_InputMethod)
+            setGravity(Gravity.BOTTOM)
+            setDecorFitsSystemWindows(false)
+            attributes=attributes.apply { fitInsetsTypes=WindowInsets.Type.statusBars() or WindowInsets.Type.tappableElement() }
+            setLayout(MATCH_PARENT,px(675))
+        }
+        sheet.show()
+    }
+
     private fun settings()=column().apply {
         fun choices(name:String,values:List<String>,key:String,initial:Int,gap:Int=0) {
             val index=prefs.getInt(key,initial).coerceIn(values.indices)
@@ -812,8 +1068,19 @@ class CalendarActivity : Activity() {
                 guests.isEnabled=false
                 runTask({ repository.guests(item.id) }) { guests.setText(it.joinToString(", ")); guests.isEnabled=true }
             }
-            val allDay=SwitchButton(this).apply { isChecked=initial }
-            fun valueLabel()=label("",34,0xff527beb.toInt()).apply { gravity=Gravity.END or Gravity.CENTER_VERTICAL; maxLines=2 }
+            val allDayRow=ListItemSwitch(this).apply {
+                setTitle("全天")
+                setChecked(initial)
+                setOnClickListener { getSwitch().performClick() }
+            }
+            val allDay=allDayRow.getSwitch()
+            fun valueLabel()=ListItemText(this).apply {
+                getSubtitleView().apply {
+                    setTextColor(0xff5079d9.toInt())
+                    gravity=Gravity.END or Gravity.CENTER_VERTICAL
+                    maxLines=2
+                }
+            }
             val startButton=valueLabel(); val endButton=valueLabel(); val zoneButton=valueLabel(); val repeat=valueLabel(); val reminder=valueLabel()
             val place=valueLabel()
             val rules=listOf(null,"FREQ=DAILY","FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR","FREQ=WEEKLY","FREQ=MONTHLY","FREQ=YEARLY")
@@ -823,16 +1090,20 @@ class CalendarActivity : Activity() {
             var changed=false
             var reminders=minutes
             var until:LocalDate?=item?.source?.substringAfterLast('/')?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
-            val stop=valueLabel()
+            fun stopLabel()=until?.toString() ?: if(rule?.contains("UNTIL=")==true || rule?.contains("COUNT=")==true) "原有规则" else "无"
             fun redraw() {
                 val fmt=DateTimeFormatter.ofPattern(if(allDay.isChecked) "yyyy年M月d日 E" else "yyyy年M月d日 E ah:mm",java.util.Locale.CHINA)
-                startButton.text=start.format(fmt); endButton.text=end.format(fmt)
-                place.text=location.text.toString().ifBlank { "无" }
-                zoneButton.text=tz.id; zoneButton.visibility=if(allDay.isChecked)View.GONE else View.VISIBLE
-                repeat.text=if(lunar) "每农历年" else names.getOrNull(rules.indexOf(rule)) ?: "自定义重复周期"
-                reminder.text=if(reminders.isEmpty()) "无" else reminders.joinToString { if(it==0) "发生时" else if(it<0) "当天 "+LocalTime.MIDNIGHT.plusMinutes(-it.toLong()) else "提前 "+it+" 分钟" }
-                stop.visibility=if(lunar || rule!=null) View.VISIBLE else View.GONE
-                stop.text=(until?.toString() ?: if(rule?.contains("UNTIL=")==true || rule?.contains("COUNT=")==true) "原有规则" else "无")
+                fun dateValue(value: LocalDateTime): String {
+                    val current = weather?.takeIf { value.toLocalDate()==selected && selected==LocalDate.now(zone) }
+                    return value.format(fmt) + if (current==null) "" else "\n$current"
+                }
+                startButton.setSubtitle(dateValue(start))
+                endButton.setSubtitle(dateValue(end))
+                place.setSubtitle(location.text.toString().ifBlank { "无" })
+                zoneButton.setSubtitle(offsetLabel(tz,start)); zoneButton.visibility=if(allDay.isChecked)View.GONE else View.VISIBLE
+                val cadence=rule?.substringBefore(";UNTIL=")?.substringBefore(";COUNT=")
+                repeat.setSubtitle(if(lunar) "每农历年" else names.getOrNull(rules.indexOf(cadence)) ?: "自定义重复周期")
+                reminder.getSubtitleView().text=if(reminders.isEmpty()) "无" else reminders.joinToString { if(it==0) "发生时" else if(it<0) "当天 "+LocalTime.MIDNIGHT.plusMinutes(-it.toLong()) else "提前 "+it+" 分钟" }
             }
             fun pick(value:LocalDateTime,onlyDate:Boolean=allDay.isChecked,done:(LocalDateTime)->Unit) {
                 DatePickerDialog(this,{_,y,m,d->
@@ -843,45 +1114,18 @@ class CalendarActivity : Activity() {
             startButton.setOnClickListener { pick(start) { val duration=Duration.between(start,end); start=it; end=start.plus(duration); redraw() } }
             endButton.setOnClickListener { pick(end) { end=it; redraw() } }
             place.setOnClickListener {
-                val edit=input("",location.text.toString()).apply { setPadding(0,0,0,0); setSelection(text.length) }
+                val edit=input("",location.text.toString()).apply { background=null; setPadding(0,0,0,0); setSelection(text.length) }
                 val page=FrameLayout(this).apply {
-                    setBackgroundColor(Color.WHITE); place(label("地点：",39),0,0,150,125); place(edit,150,0,900,125)
+                    place(label("地点:",38,0xffb3b3b3.toInt()).apply { gravity=Gravity.CENTER_VERTICAL or Gravity.END },0,0,127,125); place(edit,150,0,900,125)
                 }
-                subpage("地点",column().apply { addView(page,MATCH_PARENT,px(125)) }) { location.setText(edit.text); redraw() }
+                val locationPage=subpage("地点",column().apply {
+                    addView(page,MATCH_PARENT,px(125))
+                    addView(View(context).apply { setBackgroundColor(0xffe5e5e5.toInt()) },MATCH_PARENT,px(3))
+                }) { location.setText(edit.text); redraw() }
                 edit.requestFocus()
+                edit.post { locationPage.window?.insetsController?.show(WindowInsets.Type.ime()) }
             }
-            zoneButton.setOnClickListener {
-                val zones=ZoneId.getAvailableZoneIds().sorted()
-                val filter=EditText(this).apply { setSingleLine(); hint="搜索"; setPadding(px(45),0,0,0); background=panel(0xfff5f5f5.toInt(),40) }
-                val list=ListView(this).apply { setBackgroundColor(Color.WHITE) }
-                val panel=column().apply {
-                    addView(FrameLayout(context).apply { setBackgroundColor(Color.WHITE); place(filter,15,21,1050,78) },MATCH_PARENT,px(120))
-                    addView(list,MATCH_PARENT,MATCH_PARENT)
-                }
-                val dialog=subpage("选择时区",panel)
-                val ordered=listOf(tz.id)+(zones-tz.id)
-                val labels=ordered.associateWith { id ->
-                    val z=ZoneId.of(id); val offset=z.rules.getOffset(start)
-                    java.util.TimeZone.getTimeZone(z).getDisplayName(false,java.util.TimeZone.LONG,java.util.Locale.CHINA)+"  ("+id+")\nGMT"+if(offset==ZoneOffset.UTC) "+00:00" else offset.toString()
-                }
-                fun refresh(query:String) {
-                    val matches=ordered.filter { labels.getValue(it).contains(query,true) }
-                    list.adapter=object:ArrayAdapter<String>(this,android.R.layout.simple_list_item_1,matches) {
-                        override fun getView(index:Int,convert:View?,parent:ViewGroup):View {
-                            val key=matches[index]
-                            return label(labels.getValue(key),34,if(key==tz.id) 0xff527beb.toInt() else 0xff444444.toInt()).apply {
-                                gravity=Gravity.CENTER_VERTICAL; setPadding(px(45),0,px(45),0); height=px(150)
-                            }
-                        }
-                    }
-                    list.setOnItemClickListener { _,_,i,_ -> tz=ZoneId.of(matches[i]); dialog.dismiss(); redraw() }
-                }
-                filter.addTextChangedListener(object:android.text.TextWatcher {
-                    override fun beforeTextChanged(s:CharSequence?,a:Int,b:Int,c:Int) {}
-                    override fun onTextChanged(s:CharSequence?,a:Int,b:Int,c:Int) {}
-                    override fun afterTextChanged(s:android.text.Editable?) { refresh(s.toString().trim()) }
-                }); refresh("")
-            }
+            zoneButton.setOnClickListener { selectZone(tz,start) { tz=it; redraw() } }
             reminder.setOnClickListener {
                 val daily=allDay.isChecked
                 val values=if(daily) listOf(null,-540,900,2340,9540) else listOf(null,0,5,15,30,60,120,1440,2880,10080)
@@ -889,16 +1133,33 @@ class CalendarActivity : Activity() {
                 val current=reminders.firstOrNull()
                 val lead=listOf(0,1,2,7)
                 val day=if(current==null) null else lead.firstOrNull { current in (it*1440-1439)..(it*1440) }
-                val minute=if(current!=null && day!=null) day*1440-current else 540
+                var minute=if(current!=null && day!=null) day*1440-current else 540
                 val extra=if(!daily) null else column().apply {
-                    option("提醒时间",LocalTime.MIDNIGHT.plusMinutes(minute.toLong()).format(DateTimeFormatter.ofPattern("ah:mm",java.util.Locale.CHINA)),35) {
-                        if(day!=null) TimePickerDialog(context,{_,h,m -> reminders=listOf(day*1440-h*60-m); redraw(); (getChildAt(0) as LinearLayout).let { row -> (row.getChildAt(1) as TextView).text=LocalTime.of(h,m).toString()+"  ›" } },minute/60,minute%60,false).show()
+                    val format=DateTimeFormatter.ofPattern("ah:mm",java.util.Locale.CHINA)
+                    val row=ListItemText(context).apply {
+                        setTitle("提醒时间")
+                        setSubtitle(LocalTime.MIDNIGHT.plusMinutes(minute.toLong()).format(format))
+                        getSubtitleView().setTextColor(0xff5079d9.toInt())
+                        groupPosition=GroupPosition.SINGLE
+                        isEnabled=day!=null
                     }
+                    if(day!=null) row.setOnClickListener {
+                        ReminderTimeDialog(context,object: ReminderTimeDialog.OnTimeSetListener {
+                            override fun onTimeSet(view:org.smartiscan.ui.widget.TimePicker,hourOfDay:Int,minuteOfHour:Int) {
+                                minute=hourOfDay*60+minuteOfHour
+                                reminders=listOf(day*1440-minute)
+                                row.setSubtitle(LocalTime.of(hourOfDay,minuteOfHour).format(format))
+                                redraw()
+                            }
+                        },minute/60,minute%60,false).apply { setTitle("提醒时间") }.show()
+                    }
+                    box(row,150,35)
                     if(day==null) alpha=.4f
                 }
                 val checked=if(daily && day!=null) lead.indexOf(day)+1 else values.indexOf(current)
-                choicePage("提醒",labels,checked,extra=extra) { i ->
-                    reminders=if(daily && i>0) listOf(lead[i-1]*1440-(reminders.firstOrNull()?.let { Math.floorMod(-it,1440) } ?: minute)) else listOfNotNull(values[i]); redraw()
+                choicePage("提醒",labels,checked,extra=extra) { i,dialog ->
+                    dialog.dismiss()
+                    reminders=if(daily && i>0) listOf(lead[i-1]*1440-minute) else listOfNotNull(values[i]); redraw()
                 }
             }
             repeat.setOnClickListener {
@@ -906,39 +1167,41 @@ class CalendarActivity : Activity() {
                 val options=names.toMutableList().apply { this[6]+=lunarText }
                 val current=if(lunar)6 else rules.indexOf(rule?.substringBefore(";UNTIL=")?.substringBefore(";COUNT=")).let { if(it<0)7 else it }
                 val extra=column().apply {
-                    option("停止重复",until?.toString() ?: if(rule?.contains("UNTIL=")==true || rule?.contains("COUNT=")==true) "原有规则" else "无",35) { if(current!=0) stop.performClick() }
-                    box(label("重置停止时间",42).apply { background=panel(); setOnClickListener { if(current!=0) { until=null; changed=true; rule=rule?.split(';')?.filterNot { it.startsWith("COUNT=") || it.startsWith("UNTIL=") }?.joinToString(";"); redraw() } } },150)
+                    val stop=valueLabel().apply {
+                        setTitle("停止重复"); setSubtitle(stopLabel()); isEnabled=current!=0
+                    }
+                    fun setCutoff(date:LocalDate?) {
+                        until=date; changed=true
+                        rule=rule?.split(';')?.filterNot { it.startsWith("COUNT=") || it.startsWith("UNTIL=") }?.joinToString(";")
+                        stop.setSubtitle(stopLabel()); redraw()
+                    }
+                    stop.setOnClickListener {
+                        AlertDialog.Builder(context).setItems(arrayOf("无","设置停止时间")) { _,i ->
+                            if(i==0) setCutoff(null) else pick(start,true) { setCutoff(it.toLocalDate()) }
+                        }.show()
+                    }
+                    box(stop,150,35)
+                    box(label("重置停止时间",42).apply {
+                        background=panel(); isEnabled=current!=0; setOnClickListener { setCutoff(null) }
+                    },150)
                     if(current==0) alpha=.4f
                 }
-                choicePage("重复",options,current,true,extra) { i ->
-                    if(i==7) {
-                        val count=NumberPicker(this).apply { minValue=1; maxValue=99; value=2 }
-                        val unit=NumberPicker(this).apply { minValue=0; maxValue=3; displayedValues=arrayOf("天","周","月","年") }
-                        val dialog=Dialog(this,android.R.style.Theme_Material_Light_Dialog_NoActionBar)
-                        val sheet=FrameLayout(this).apply { setBackgroundColor(Color.WHITE) }
-                        sheet.place(label(names[i],44),150,0,780,120)
-                        sheet.place(label("×",54).apply { contentDescription="取消"; setOnClickListener { dialog.dismiss() } },15,15,90,90)
-                        sheet.place(label("✓",54).apply { contentDescription="完成"; setOnClickListener {
-                            count.clearFocus(); unit.clearFocus()
-                            lunar=false; rule="FREQ="+listOf("DAILY","WEEKLY","MONTHLY","YEARLY")[unit.value]+";INTERVAL="+count.value
-                            changed=true; redraw(); dialog.dismiss()
-                        } },975,15,90,90)
-                        sheet.place(count,0,120,538,550); sheet.place(unit,541,120,539,550)
-                        dialog.setContentView(sheet); dialog.show()
-                        dialog.window?.apply { setBackgroundDrawableResource(android.R.color.transparent); setGravity(Gravity.BOTTOM); setLayout(MATCH_PARENT,px(675)) }
-                    } else { lunar=i==6; rule=rules.getOrNull(i); changed=true; redraw() }
+                choicePage("重复",options,current,true,extra) { i,dialog ->
+                    if(i==7) customRepeat(rule) {
+                        lunar=false; rule=it; changed=true; redraw(); dialog.dismiss()
+                    } else {
+                        lunar=i==6; rule=rules.getOrNull(i); if(i==0) until=null; changed=true; redraw(); dialog.dismiss()
+                    }
                 }
-            }
-            stop.setOnClickListener {
-                AlertDialog.Builder(this).setItems(arrayOf("无","设置停止时间")) {_,i->
-                    fun change(date:LocalDate?) { until=date; changed=true; rule=rule?.split(';')?.filterNot { it.startsWith("COUNT=") || it.startsWith("UNTIL=") }?.joinToString(";"); redraw() }
-                    if(i==0) change(null) else pick(start,true) { change(it.toLocalDate()) }
-                }.show()
             }
             redraw()
             val root=pageRoot()
             val top=FrameLayout(this).apply { setBackgroundColor(Color.WHITE) }
-            val cancel=label("×",56).apply { contentDescription="取消" }; val save=toolbarButton("complete","完成") {}
+            val cancel=ImageView(this).apply {
+                setImageDrawable(themes.getDrawable("widget.menu.cancel") ?: getDrawable(android.R.drawable.ic_menu_close_clear_cancel))
+                contentDescription="取消"
+            }
+            val save=toolbarButton("complete","完成") {}
             var saving=false
             fun validateTitle() {
                 save.isEnabled=!saving && title.text.isNotBlank()
@@ -952,7 +1215,11 @@ class CalendarActivity : Activity() {
             })
             top.place(cancel,15,15,90,90); top.place(save,975,15,90,90)
             var account = initialAccount
-            val accountLabel = label(account.caption,45).apply { paint.isFakeBoldText=true; maxLines=1; ellipsize=android.text.TextUtils.TruncateAt.END }
+            val accountLabel = label(account.caption,45).apply {
+                paint.isFakeBoldText=true; maxLines=1; ellipsize=android.text.TextUtils.TruncateAt.END
+                translationY = -px(1).toFloat()
+                if(item==null) translationX=px(7).toFloat()
+            }
             top.place(FrameLayout(this).apply {
                 addView(accountLabel,FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,MATCH_PARENT,Gravity.CENTER))
             },160,0,760,120)
@@ -960,7 +1227,10 @@ class CalendarActivity : Activity() {
             val markKey=item?.let { tag(it,"star") }
             var starred=markKey!=null && prefs.getBoolean(markKey,false)
             val form=column().apply {
-                val field=FrameLayout(context).apply { background=panel() }
+                val field=FrameLayout(context).apply {
+                    background=panel()
+                    setPadding(0,0,0,0)
+                }
                 val badge=label("餐",34,Color.GRAY).apply { contentDescription="任务图标" }
                 val symbols="music card_play car credit_card gift hair_making meal market teeth run birthday milk plane ring meeting coffee shopping trip beer umbrella pill money menstruation train injection book ticket dog appointment".split(' ')
                 val descriptions="音乐 扑克 汽车 信用 礼物 美发 吃饭 超市 牙齿 跑步 生日 牛奶 飞机 戒指 会议 咖啡 购物 旅行 啤酒 伞 药片 钞票 生理期 火车 打针 书本 票据 遛狗 会面".split(' ')
@@ -988,6 +1258,7 @@ class CalendarActivity : Activity() {
                     picker.setContentView(grid); picker.show()
                     picker.window?.apply { setBackgroundDrawableResource(android.R.color.transparent); setGravity(Gravity.BOTTOM); setLayout(MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT) }
                 }
+                field.place(View(context).apply { setBackgroundColor(0x08000000) },0,2,100,110)
                 field.place(badge,16,24,65,65)
                 title.hint=""; title.background=null; title.setPadding(px(30),0,px(30),0); field.place(title,100,16,825,82)
                 field.place(View(context).apply { setBackgroundColor(0xffeeeeee.toInt()) },925,7,2,100)
@@ -995,24 +1266,52 @@ class CalendarActivity : Activity() {
                     contentDescription="星标"; setOnClickListener { starred=!starred; setTextColor(if(starred) 0xffedb23c.toInt() else Color.LTGRAY) }
                 },927,24,93,65)
                 box(field,114,30)
-                val tip=label(if(item==null) "也可以点击左侧图标用图形来新建任务" else "",32,Color.GRAY)
-                tip.setPadding(0,0,0,px(20))
-                addView(tip,MATCH_PARENT,px(100))
-                fun row(name:String,v:TextView,gap:Int=0):View {
-                    val row=FrameLayout(context).apply {
-                        background=panel(radius=12)
-                        place(label(name,42,0xff444444.toInt()).apply { gravity=Gravity.CENTER_VERTICAL },45,0,196,150)
-                        place(v,241,0,704,150); place(label("›",54,Color.LTGRAY),945,30,75,90)
-                        setOnClickListener { v.performClick() }
+                val tip=LinearLayout(context).apply {
+                    gravity=Gravity.CENTER
+                    run {
+                        addView(label("也可以点击",34,0xff787878.toInt()))
+                        val image=themes.getDrawable("app.calendar.ic_event_meal_gray")
+                        if (image==null) addView(label("左侧图标",34,Color.GRAY))
+                        else addView(ImageView(context).apply {
+                            setImageDrawable(image); contentDescription="任务图标示例"
+                        },LinearLayout.LayoutParams(px(38),px(38)).apply { setMargins(px(10),0,px(10),0) })
+                        addView(label("用图形来新建任务",34,0xff787878.toInt()))
                     }
-                    box(row,150,gap); return row
+                    setPadding(0,0,0,px(20))
                 }
-                row("起始时间",startButton); row("终止时间",endButton); box(switchRow("全天",allDay),150)
-                val zoneRow=row("时区",zoneButton); zoneRow.visibility=zoneButton.visibility
-                allDay.setOnCheckedChangeListener { _,on -> if(!on && end<=start) end=start.plusHours(1); redraw(); zoneRow.visibility=zoneButton.visibility }
+                tip.translationY=px(2).toFloat()
+                addView(tip,MATCH_PARENT,px(100))
+                clipChildren=false
+                fun row(name:String,v:ListItemText,gap:Int=0) {
+                    v.setTitle(name)
+                    if (gap > 0) v.groupPosition = GroupPosition.SINGLE
+                    if (v === startButton || v === endButton) {
+                        v.getTitleView().setTextSize(TypedValue.COMPLEX_UNIT_PX, Design.textPx(context,45f))
+                        v.getSubtitleView().setPadding(0,0,px(5),0)
+                    }
+                    box(v,150,gap)
+                }
+                row("起始时间",startButton); row("终止时间",endButton); box(allDayRow,150)
+                row("时区",zoneButton)
+                startButton.groupPosition=GroupPosition.TOP
+                endButton.groupPosition=GroupPosition.MIDDLE
+                zoneButton.groupPosition=GroupPosition.BOTTOM
+                fun updateGroup() {
+                    allDayRow.groupPosition=if (allDay.isChecked) GroupPosition.BOTTOM else GroupPosition.MIDDLE
+                }
+                updateGroup()
+                allDayRow.setOnCheckedChangeListener { _,on ->
+                    if(!on && end<=start) end=start.plusHours(1)
+                    redraw(); updateGroup()
+                }
                 row("提醒",reminder,35); if(!single && item?.originalId==null) row("重复",repeat,35)
                 guests?.let { box(it,150,35) }
-                row("地点",place,35); description.setPadding(px(45),px(26),px(45),0); box(description,240,35)
+                row("地点",place,35)
+                description.background=panel()
+                description.setTextSize(TypedValue.COMPLEX_UNIT_PX, Design.textPx(context,38f))
+                description.setHintTextColor(0xffd9d9d9.toInt())
+                description.setPadding(px(45),px(26),px(45),0)
+                box(description,250,35)
             }
             root.addView(ScrollView(this).apply { addView(form) })
             val dialog=Dialog(this,android.R.style.Theme_Material_Light_NoActionBar).apply { setContentView(root) }
@@ -1036,6 +1335,10 @@ class CalendarActivity : Activity() {
             }
             selectAccount(initialAccount)
             showPage(dialog)
+            if (item != null) {
+                title.requestFocus(); title.setSelection(title.length())
+                title.post { dialog.window?.insetsController?.show(WindowInsets.Type.ime()) }
+            }
             if (item == null) {
                 fun choose(first: Boolean) {
                     accountMenu("请选择将任务保存至", options) { picked ->

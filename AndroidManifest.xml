@@ -42,6 +42,7 @@
         </activity>
         <provider android:name=".HolidaysProvider" android:authorities="org.smartiscan.calendar.holidays"
             android:exported="true" android:directBootAware="true" android:permission="org.smartiscan.permission.READ_HOLIDAYS" />
+        <activity android:name=".QuickResponseActivity" android:exported="false" android:excludeFromRecents="true" android:theme="@android:style/Theme.Translucent.NoTitleBar" />
         <activity android:name=".AlertActivity" android:exported="false" android:excludeFromRecents="true" android:theme="@android:style/Theme.Translucent.NoTitleBar" />
         <service android:name=".BirthdayJob" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="true" />
         <receiver android:name=".CalendarReminderReceiver" android:exported="false">
