@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.*
 import android.graphics.drawable.GradientDrawable
 import android.text.TextUtils
+import android.text.format.DateFormat
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -59,6 +60,7 @@ internal class CalendarDayTimeline(context: Context, private val date: LocalDate
     private fun yAt(minute: Int) = px(36 + minute * 160 / 60)
     private inner class Grid(context: Context, slots: List<DaySlot>) : FrameLayout(context) {
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.RIGHT }
+        private val use24HourTime = DateFormat.is24HourFormat(context)
         private val dashed = DashPathEffect(floatArrayOf(px(6).toFloat(),px(8).toFloat()),0f)
         private val line = theme.getDrawable("app.calendar.day_view_timeline")
         private val red = theme.getColor("app.calendar.day_view_timeline_color",0xffda5c5c.toInt())
@@ -92,12 +94,16 @@ internal class CalendarDayTimeline(context: Context, private val date: LocalDate
                 if (i % 2 == 0) {
                     val hour = i / 2
                     paint.color = 0xffababab.toInt()
+                    paint.typeface = Typeface.DEFAULT_BOLD
                     paint.textSize = px(30).toFloat()
-                    paint.isFakeBoldText = true
-                    canvas.drawText(((hour + 11) % 12 + 1).toString() + ":00",px(99).toFloat(),y + px(8),paint)
-                    paint.textSize = px(15).toFloat()
-                    paint.isFakeBoldText = false
-                    canvas.drawText(if (hour < 12) "上午" else "下午",px(132).toFloat(),y - px(2),paint)
+                    val baseline = y + px(5)
+                    val time = if (use24HourTime) hour else (hour + 11) % 12 + 1
+                    val right = if (use24HourTime) 131 else 99
+                    canvas.drawText("$time:00", px(right).toFloat(), baseline, paint)
+                    if (!use24HourTime) {
+                        paint.textSize = px(15).toFloat()
+                        canvas.drawText(if (hour < 12) "上午" else "下午", px(131).toFloat(), baseline - px(8), paint)
+                    }
                 }
             }
             // A11 extends the fill to the right edge but lays titles out in separate columns.
@@ -131,7 +137,10 @@ internal class CalendarDayTimeline(context: Context, private val date: LocalDate
             setStroke(px(2),0xffdddddd.toInt())
         }
         setPadding(px(1),px(2),px(1),px(2))
-        addView(header(events.filter { it.allDay }, weather), MATCH_PARENT, px(128))
+        val allDay = events.filter { it.allDay }
+        if (allDay.isNotEmpty() || !weather.isNullOrBlank()) {
+            addView(header(allDay, weather), MATCH_PARENT, px(128))
+        }
         val scroll = ScrollView(context).apply {
             addView(Grid(context, daySlots(events,date,zone)))
             isVerticalScrollBarEnabled = false
