@@ -177,8 +177,8 @@ class CalendarActivity : Activity() {
     private var calendarTitle: TextView? = null
     private var calendarBody: FrameLayout? = null
 
-    private fun monthTitle(): String = selected.year.toString()+"年"+selected.monthValue+"月"+
-        if (mode==CalendarMode.WEEK) weekLabel() else ""
+    private fun monthTitle(): String = if (mode == CalendarMode.WEEK) weekLabel()
+        else selected.year.toString()+"年"+selected.monthValue+"月"
 
     // A queued click belongs to the toolbar, even while the previous month finishes
     // loading. Replace only the agenda, never the view handling the next tap.
@@ -233,7 +233,8 @@ class CalendarActivity : Activity() {
             }
         }
     }
-    private fun weekLabel()=if(prefs.getBoolean("yearWeek",false)) "第"+selected.get(week.weekOfYear())+"周" else "第"+selected.get(week.weekOfMonth())+"周"
+    private fun weekLabel(yearWeek: Boolean = prefs.getBoolean("yearWeek", false)) =
+        CalendarWeekLabel.format(selected, firstDay, yearWeek)
     private fun render() {
         pager = null
         calendarBody = null
@@ -423,7 +424,7 @@ class CalendarActivity : Activity() {
         val visible=events.filter { prefs.getBoolean("showDone",false) || !marked(it,"done") }
         val today=visible.filter { it.occursOn(selected,zone) }.sortedByDescending { marked(it,"star") }
         if(mode==CalendarMode.DAY) {
-            addView(label(selected.year.toString()+"年"+selected.monthValue+"月"+weekLabel()+" 周"+"一二三四五六日"[selected.dayOfWeek.value-1]+if(showLunar) lunarDate(selected)?.let { "      农历："+it.yearName+"年 "+it.monthName+it.dayName+" "+festival(selected,it).orEmpty() }.orEmpty() else "",26).apply { translationY=px(5).toFloat(); typeface=Fonts.typeface(context,Fonts.WEIGHT_REGULAR) },MATCH_PARENT,px(74))
+            addView(label(weekLabel()+" 周"+"一二三四五六日"[selected.dayOfWeek.value-1]+if(showLunar) lunarDate(selected)?.let { "      农历："+it.yearName+"年 "+it.monthName+it.dayName+" "+festival(selected,it).orEmpty() }.orEmpty() else "",26).apply { translationY=px(5).toFloat(); typeface=Fonts.typeface(context,Fonts.WEIGHT_REGULAR) },MATCH_PARENT,px(74))
             box(CalendarDayTimeline(context,selected,today,zone,weather,::details),1816)
         } else {
             val weekly = mode == CalendarMode.WEEK
@@ -957,7 +958,7 @@ class CalendarActivity : Activity() {
             pickAccount("默认日历") { prefs.edit().putLong("defaultCalendar",it).putBoolean("accountChosen",true).apply(); render() }
         }
         val yearWeek = prefs.getBoolean("yearWeek",false)
-        val sample = selected.year.toString()+"年"+(if(yearWeek) "" else selected.monthValue.toString()+"月")+weekLabel()
+        val sample = weekLabel(yearWeek)
         option("周数显示方式",(if(yearWeek) "本年" else "本月")+"("+sample+")",35) {
             AlertDialog.Builder(context).setItems(arrayOf("本月","本年")) {_,i->prefs.edit().putBoolean("yearWeek",i==1).apply(); render()}.show()
         }
