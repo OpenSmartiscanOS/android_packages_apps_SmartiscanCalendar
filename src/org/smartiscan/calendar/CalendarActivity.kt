@@ -4,7 +4,10 @@ import android.Manifest
 import android.app.*
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
@@ -172,7 +175,7 @@ class CalendarActivity : Activity() {
     }
     private var pager: CalendarPager? = null
     private var calendarTitle: TextView? = null
-    private var calendarBody: ScrollView? = null
+    private var calendarBody: FrameLayout? = null
 
     private fun monthTitle(): String = selected.year.toString()+"年"+selected.monthValue+"月"+
         if (mode==CalendarMode.WEEK) weekLabel() else ""
@@ -184,14 +187,13 @@ class CalendarActivity : Activity() {
         if (pager?.isTurning == true) return // the last animation will request fresh data
         calendarTitle?.text=monthTitle()
         body.removeAllViews()
-        body.addView(agenda(),MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT)
+        body.addView(agenda(),MATCH_PARENT,MATCH_PARENT)
     }
 
     private fun finishTurn(date:LocalDate) {
         selected=date
         events=emptyList()
         weather=null
-        calendarBody?.scrollTo(0,0)
         updateAgenda()
         refreshData()
     }
@@ -261,12 +263,16 @@ class CalendarActivity : Activity() {
             CalendarMode.SETTINGS -> "设置"
             CalendarMode.ACCOUNTS -> "账户设置"
         }
+        val listItems=if(mode==CalendarMode.LIST) listRows() else emptyList()
+        val taskList=if(mode==CalendarMode.LIST) listPage(listItems) else null
         if(mode==CalendarMode.LIST) {
             val segments=FrameLayout(this).apply {
                 background=panel(Color.WHITE,16)
                 listOf("邀请","未完成","已完成").forEachIndexed { i,text ->
                     val selectedSegment = i == listTab
-                    val segment=label(text,33,if(selectedSegment) Color.WHITE else 0xff666666.toInt()).apply {
+                    val segment=label(text,34,if(selectedSegment) Color.WHITE else 0xff666666.toInt()).apply {
+                        typeface=Fonts.typeface(context,Fonts.WEIGHT_BOLD)
+                        setPadding(0,px(2),0,0)
                         if(selectedSegment) {
                             background=GradientDrawable().apply {
                                 setColor(0xffb1b1b1.toInt())
@@ -285,15 +291,22 @@ class CalendarActivity : Activity() {
                 for(i in 1..2) addView(View(context).apply { setBackgroundColor(0xffdddddd.toInt()) },FrameLayout.LayoutParams(px(1),MATCH_PARENT).apply { leftMargin=px(152*i) })
             }
             bar.place(segments,312,22,456,76)
-            bar.place(icon("today","今","今天",enabled=selected!=LocalDate.now(zone)) { selected=LocalDate.now(zone); show(previous) },975,15,90,90)
+            bar.place(icon("today","今","今天",enabled=listItems.isNotEmpty()) {
+                val tz=zone
+                val now=LocalDate.now(tz)
+                // Starred rows precede the rest, so the first future row may be months away.
+                val dates=listItems.map { it.date(tz) }
+                val target=dates.filter { it>=now }.minOrNull() ?: dates.maxOrNull() ?: return@icon
+                val item=taskList?.getChildAt(1+dates.indexOf(target))
+                if(item!=null) (taskList.parent as? ScrollView)?.smoothScrollTo(0,item.top)
+            },975,15,90,90)
         } else bar.place(label(title,45).apply {
-            paint.isFakeBoldText=true
             if (mainMode) {
                 if (mode != CalendarMode.DAY) calendarTitle=this
-                translationY = -px(1).toFloat()
-                translationX = -px(2).toFloat()
-                textScaleX = 1.02f
-            }
+                translationX = px(1).toFloat()
+                translationY = px(1).toFloat()
+                typeface=Fonts.typeface(context,Fonts.WEIGHT_MEDIUM)
+            } else paint.isFakeBoldText=true
         },if(mainMode)350 else 150,0,if(mainMode)380 else 780,120)
         if(mainMode) {
             bar.place(icon("setting","⚙","设置") { show(CalendarMode.SETTINGS) },15,15,90,90)
@@ -301,12 +314,18 @@ class CalendarActivity : Activity() {
             val unit = when(mode) { CalendarMode.MONTH -> "月"; CalendarMode.WEEK -> "周"; else -> "日" }
             for (step in listOf(-1L,1L)) {
                 val next = step > 0
-                val arrow = themes.getDrawable("widget.list.arrow")
-                val button = if (arrow == null) label(if(next) "›" else "‹",62) else ImageView(this).apply {
-                    setImageDrawable(arrow)
-                    rotation = if (next) 0f else 180f
-                    scaleX = 1.12f; scaleY = 1.1f
-                    setColorFilter(0xff999999.toInt())
+                val button=object : View(this) {
+                    private val stroke=Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color=0xff999999.toInt(); style=Paint.Style.STROKE
+                        strokeWidth=5f; strokeJoin=Paint.Join.ROUND; strokeCap=Paint.Cap.ROUND
+                    }
+                    private val chevron=Path().apply { moveTo(20f,43.5f); lineTo(30f,53.5f); lineTo(20f,63.5f) }
+                    override fun onDraw(canvas:Canvas) {
+                        canvas.scale(width/50f,height/107f)
+                        canvas.translate(if(next) 5.5f else -4.5f,0f)
+                        if(!next) canvas.scale(-1f,1f,25f,53.5f)
+                        canvas.drawPath(chevron,stroke)
+                    }
                 }
                 button.contentDescription = (if(next) "往后一" else "往前一") + unit
                 button.setOnClickListener { move(step) }
@@ -337,13 +356,16 @@ class CalendarActivity : Activity() {
         val content=when(mode) {
             CalendarMode.SETTINGS -> settings()
             CalendarMode.ACCOUNTS -> accounts()
-            CalendarMode.LIST -> listPage()
+            CalendarMode.LIST -> checkNotNull(taskList)
             else -> agenda()
         }
-        root.addView(ScrollView(this).apply {
-            if (pager != null) calendarBody=this
+        val body=if(pager!=null) FrameLayout(this).apply {
+            calendarBody=this
+            addView(content,MATCH_PARENT,MATCH_PARENT)
+        } else ScrollView(this).apply {
             addView(content,MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT)
-        },LinearLayout.LayoutParams(MATCH_PARENT,0,1f))
+        }
+        root.addView(body,LinearLayout.LayoutParams(MATCH_PARENT,0,1f))
         if(mode==CalendarMode.LIST && searching && searchText.isEmpty()) {
             val scroll=root.getChildAt(root.childCount-1) as ScrollView
             val shade=View(this).apply {
@@ -367,12 +389,14 @@ class CalendarActivity : Activity() {
                 }
                 setOnClickListener { editor(null) }
             },69,15,90,90)
-            bottom.place(icon("today","今","今天",enabled=selected!=LocalDate.now(zone)) { selected=LocalDate.now(zone); show(mode) },921,15,90,90)
+            bottom.place(icon("today","今","今天") { selected=LocalDate.now(zone); show(mode) },921,15,90,90)
             val segments=FrameLayout(this).apply {
                 background=panel(Color.WHITE,16)
                 listOf(CalendarMode.DAY,CalendarMode.WEEK,CalendarMode.MONTH).forEachIndexed { i,item ->
                     val selectedSegment = item == mode
                     val segment=label("日周月"[i].toString(),34,if(selectedSegment) Color.WHITE else 0xff666666.toInt()).apply {
+                        typeface=Fonts.typeface(context,Fonts.WEIGHT_BOLD)
+                        setPadding(0,px(2),0,0)
                         if(selectedSegment) {
                             background=GradientDrawable().apply {
                                 setColor(0xffb1b1b1.toInt())
@@ -399,7 +423,7 @@ class CalendarActivity : Activity() {
         val visible=events.filter { prefs.getBoolean("showDone",false) || !marked(it,"done") }
         val today=visible.filter { it.occursOn(selected,zone) }.sortedByDescending { marked(it,"star") }
         if(mode==CalendarMode.DAY) {
-            addView(label(selected.year.toString()+"年"+selected.monthValue+"月"+weekLabel()+" 周"+"一二三四五六日"[selected.dayOfWeek.value-1]+if(showLunar) lunarDate(selected)?.let { "      农历："+it.yearName+"年 "+it.monthName+it.dayName+" "+festival(selected,it).orEmpty() }.orEmpty() else "",26).apply { translationY=px(4).toFloat(); textScaleX=1.014f },MATCH_PARENT,px(74))
+            addView(label(selected.year.toString()+"年"+selected.monthValue+"月"+weekLabel()+" 周"+"一二三四五六日"[selected.dayOfWeek.value-1]+if(showLunar) lunarDate(selected)?.let { "      农历："+it.yearName+"年 "+it.monthName+it.dayName+" "+festival(selected,it).orEmpty() }.orEmpty() else "",26).apply { translationY=px(5).toFloat(); typeface=Fonts.typeface(context,Fonts.WEIGHT_REGULAR) },MATCH_PARENT,px(74))
             box(CalendarDayTimeline(context,selected,today,zone,weather,::details),1816)
         } else {
             val weekly = mode == CalendarMode.WEEK
@@ -407,31 +431,66 @@ class CalendarActivity : Activity() {
             val showHolidays = prefs.getBoolean("show_holidays",true)
             val pages = CalendarPager(context, selected, weekly, { date ->
                 val start = date.minusDays(date.get(week.dayOfWeek()).toLong()-1)
-                MonthGrid(context,date,start,startDay,weekly,showLunar,showHolidays,visible,zone,::move,
-                    { show(if(it) CalendarMode.WEEK else CalendarMode.MONTH) }) { selected=it; show(mode) }
+                MonthGrid(context,date,start,startDay,weekly,showLunar,showHolidays,visible,zone,::move,{ selected=it; show(mode) }) { selected=it; show(mode); editor(null) }
             }, ::finishTurn)
             pager = pages
             addView(pages, MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-            weather?.let { box(label(it,32).apply { background=panel() },120,30) }
-            today.forEachIndexed { i,item -> box(eventRow(item),120,if(i==0 && weather==null)30 else 14) }
-            val lunar=lunarDate(selected)
-            if(showLunar && lunar!=null) {
-                val animal="鼠牛虎兔龙蛇马羊猴鸡狗猪"[Math.floorMod(lunar.year-4,12)]
-                val cycle=listOfNotNull(lunar.yearName+"年",animal+"年",SolarCalendar.getMonthName(selected)?.plus("月"),SolarCalendar.getDayName(selected)+"日").joinToString(",")
-                val text=listOfNotNull(festival(selected,lunar),cycle).joinToString("  |  ")
-                box(FrameLayout(context).apply {
-                    background=panel(0xfffafafa.toInt())
-                    place(ImageView(context).apply { setImageDrawable(themes.getDrawable("app.calendar.lunar")) },35,35,50,50)
-                    place(label(lunar.monthName+lunar.dayName,30).apply { gravity=Gravity.CENTER_VERTICAL },120,24,870,41)
-                    place(label(text,21,Color.GRAY).apply { gravity=Gravity.CENTER_VERTICAL },120,68,870,28)
-                },120,if(weather==null && today.isEmpty())30 else 14)
+            // full_month_by_week keeps the grid and shadow fixed above the agenda.
+            val cards=column().apply {
+                weather?.let { box(label(it,32).apply { background=panel() },120,30) }
+                today.forEachIndexed { i,item -> box(eventRow(item),120,if(i==0 && weather==null)30 else 14) }
+                val lunar=lunarDate(selected)
+                if(showLunar && lunar!=null) {
+                    val animal="鼠牛虎兔龙蛇马羊猴鸡狗猪"[Math.floorMod(lunar.year-4,12)]
+                    val cycle=listOfNotNull(lunar.yearName+"年",animal+"年",SolarCalendar.getMonthName(selected)?.plus("月"),SolarCalendar.getDayName(selected)+"日").joinToString(",")
+                    val text=listOfNotNull(festival(selected,lunar),cycle).joinToString("  |  ")
+                    box(FrameLayout(context).apply {
+                        background=panel(0xfffafafa.toInt())
+                        place(ImageView(context).apply { setImageDrawable(themes.getDrawable("app.calendar.lunar")) },40,40,40,40)
+                        place(label(lunar.monthName+lunar.dayName,30).apply { gravity=Gravity.CENTER_VERTICAL },120,24,870,41)
+                        place(label(text,20,0xff999999.toInt()).apply { gravity=Gravity.CENTER_VERTICAL },120,68,870,28)
+                    },120,if(weather==null && today.isEmpty())30 else 14)
+                }
             }
+            addView(FrameLayout(context).apply {
+                addView(AgendaScrollView(context).apply {
+                    addView(cards,MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT)
+                },MATCH_PARENT,MATCH_PARENT)
+                addView(View(context).apply {
+                    background=GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                        intArrayOf(0x1a000000,0x08000000,Color.TRANSPARENT))
+                },MATCH_PARENT,px(40))
+            },LinearLayout.LayoutParams(MATCH_PARENT,0,1f))
         }
     }
-    private fun listPage()=column().apply {
+    private fun listRows()=events.filter {
+        searching || when(listTab) {
+            0 -> it.invited
+            1 -> !marked(it,"done")
+            else -> marked(it,"done")
+        }
+    }.sortedByDescending { marked(it,"star") }
+
+    private fun searchIcon()=object : View(this) {
+        private val stroke=Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style=Paint.Style.STROKE; strokeWidth=5f; strokeCap=Paint.Cap.ROUND
+            color=0xffaaaaaa.toInt()
+        }
+        override fun onDraw(canvas:Canvas) {
+            canvas.scale(width/60f,height/78f)
+            canvas.drawCircle(26f,36f,13.5f,stroke)
+            canvas.drawLine(36f,46f,45f,55f,stroke)
+        }
+    }
+
+    private fun listPage(rows:List<EventRecord>)=column().apply {
         val header=FrameLayout(context).apply { setBackgroundColor(Color.WHITE) }
         val query=EditText(context).apply {
-            contentDescription="搜索框"; setSingleLine(); setText(searchText); background=panel(0xfff5f5f5.toInt(),40)
+            contentDescription="搜索框"; setSingleLine(); setText(searchText)
+            background=android.graphics.drawable.InsetDrawable(panel(0xfff5f5f5.toInt(),40).apply {
+                setStroke(px(2),0xffe9e9e9.toInt())
+            },0,px(1),0,px(1))
+            textCursorDrawable=GradientDrawable().apply { setColor(0xff5e80d0.toInt()); setSize(px(5),px(52)) }
             setPadding(px(90),0,px(15),0); imeOptions=android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
             if(!searching) {
                 isFocusable=false
@@ -447,15 +506,10 @@ class CalendarActivity : Activity() {
             }
         }
         header.place(query,15,if(searching)19 else 21,if(searching)945 else 1050,78)
-        header.place(label("⚲",62,Color.GRAY).apply { rotation=-45f; importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO },30,19,60,78)
-        if(searching) header.place(label("×",54).apply { contentDescription="取消"; setOnClickListener { back() } },975,13,90,90)
+        header.place(searchIcon(),30,if(searching)19 else 21,60,78)
+        if(searching) header.place(label("×",70,0xff909090.toInt()).apply { contentDescription="取消"; setOnClickListener { back() } },975,13,90,90)
         addView(header,MATCH_PARENT,px(if(searching)118 else 120))
-        val rows=events.filter { searching || when(listTab) {
-            0 -> it.invited
-            1 -> !marked(it,"done")
-            else -> marked(it,"done")
-        } }.sortedByDescending { marked(it,"star") }
-        if(rows.isEmpty()) box(label("没有相关任务",48,0xffcccccc.toInt()),160,if(searching)925 else 865)
+        if(rows.isEmpty()) box(label("没有相关任务",48,0xffcccccc.toInt()),160,if(searching)925 else 863)
         rows.forEach { box(eventRow(it),135,12) }
     }
     private fun time(event:EventRecord):String = if(event.allDay) "全天" else event.beginMillis.inZone(zone).format(DateTimeFormatter.ofPattern("HH:mm"))
@@ -768,7 +822,7 @@ class CalendarActivity : Activity() {
         val body=column().apply {
             addView(FrameLayout(context).apply {
                 setBackgroundColor(Color.WHITE); place(filter,15,21,1050,78)
-                place(label("⚲",62,Color.GRAY).apply { rotation=-45f; importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO },30,19,60,78)
+                place(searchIcon(),30,21,60,78)
             },MATCH_PARENT,px(120))
             addView(list,MATCH_PARENT,MATCH_PARENT)
         }

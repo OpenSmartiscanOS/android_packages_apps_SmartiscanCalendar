@@ -26,8 +26,8 @@ internal fun festival(date:LocalDate,lunar:LunarDate?):String? {
 }
 
 internal class MonthGrid(context: Context, selected: LocalDate, weekStart: LocalDate, firstDay:DayOfWeek,
-    private val compact:Boolean, showLunar:Boolean, holidays:Boolean, events:List<EventRecord>, zone:ZoneId,
-    private val move:(Long)->Unit, private val fold:(Boolean)->Unit, choose: (LocalDate) -> Unit) : LinearLayout(context) {
+    compact:Boolean, showLunar:Boolean, holidays:Boolean, events:List<EventRecord>, zone:ZoneId,
+    private val move:(Long)->Unit, choose: (LocalDate) -> Unit, create: (LocalDate) -> Unit) : LinearLayout(context) {
     private val theme = ThemeManager.from(context)
     private fun px(value: Int) = Design.px(context, value.toFloat())
     private fun color(name: String, fallback: Int) = theme.getColor("app.calendar." + name, fallback)
@@ -52,7 +52,7 @@ internal class MonthGrid(context: Context, selected: LocalDate, weekStart: Local
             val x=e.x-downX; val y=e.y-downY
             if(kotlin.math.abs(x)>maxOf(px(90).toFloat(),kotlin.math.abs(y))) {
                 move(if(x>0) -1 else 1)
-            } else if(kotlin.math.abs(y)>px(90) && compact != (y<0)) fold(y<0)
+            }
         }
         return true
     }
@@ -63,7 +63,8 @@ internal class MonthGrid(context: Context, selected: LocalDate, weekStart: Local
         val offset=(first.dayOfWeek.value-firstDay.value+7)%7
         val start=if(compact) weekStart else first.minusDays(offset.toLong())
         val ink=0xff666666.toInt(); val faded=color("month_day_number_other",0xffc4c4c4.toInt())
-        val lunarInk=color("month_lunar_color",0xffb1b4ba.toInt())
+        // C0855f selects the other lunar ink for the small phone labels.
+        val lunarInk=color("month_lunar_other_color",0xffc7cad1.toInt()) or 0xff000000.toInt()
         val rest=color("holiday_icon_green",0xff79ad31.toInt()); val work=color("holiday_icon_red",0xffd44d44.toInt())
         val rows=if(compact) 1 else (offset+first.lengthOfMonth()+6)/7
         val marked=mutableSetOf<LocalDate>()
@@ -80,7 +81,7 @@ internal class MonthGrid(context: Context, selected: LocalDate, weekStart: Local
                 val slot=if(row<0 || col==6) LayoutParams(0,LayoutParams.MATCH_PARENT,1f) else LayoutParams(px(146),LayoutParams.MATCH_PARENT)
                 if(row<0) { strip.addView(label("周"+"日一二三四五六"[(firstDay.value+col)%7],30f,ink).apply {
                     typeface=Fonts.typeface(context,Fonts.WEIGHT_BOLD)
-                    translationY=px(2).toFloat()
+                    translationY=px(1).toFloat()
                 },slot); continue }
                 val date=start.plusDays((row*7+col).toLong()); val active=date==selected; val current=compact || date.month==selected.month
                 val lunar=if(showLunar) lunarDate(date) else null
@@ -108,9 +109,17 @@ internal class MonthGrid(context: Context, selected: LocalDate, weekStart: Local
                             else label("●",16f,if(active)Color.WHITE else Color.RED)
                         add(dot,115,12,18,18)
                     }
-                    add(label(date.dayOfMonth.toString(),48f,if(active)Color.WHITE else if(current)ink else faded).apply { paint.isFakeBoldText=active },1,41,146,63)
-                    add(label(subtitle,18f,if(active)Color.WHITE else if(current)lunarInk else faded).apply { paint.isFakeBoldText=active },1,106,146,34)
-                    if(date.year in 1900..2050) setOnClickListener { choose(date) }
+                    add(label(date.dayOfMonth.toString(),48f,if(active)Color.WHITE else if(current)ink else faded).apply {
+                        paint.isFakeBoldText=active
+                        if(date.dayOfMonth>=10) letterSpacing=-.02f
+                    },if(date.dayOfMonth>=10)0 else 1,41,146,63)
+                    add(label(subtitle,18f,if(active)Color.WHITE else if(current)lunarInk else faded).apply {
+                        typeface=Fonts.typeface(context,Fonts.WEIGHT_BOLD)
+                    },1,106,146,34)
+                    if(date.year in 1900..2050) {
+                        setOnClickListener { choose(date) }
+                        setOnLongClickListener { create(date); true }
+                    }
                 }
                 strip.addView(cell,slot)
             }
