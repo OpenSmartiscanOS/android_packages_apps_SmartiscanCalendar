@@ -3,6 +3,10 @@ package org.smartiscan.calendar
 import android.Manifest
 import android.app.*
 import android.content.Intent
+import android.database.ContentObserver
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
 import android.content.pm.PackageManager
 import android.graphics.Canvas
 import android.graphics.Color
@@ -21,7 +25,6 @@ import java.time.format.DateTimeFormatter
 import java.time.temporal.WeekFields
 import java.util.Calendar
 import org.smartiscan.sdk.theme.ThemeManager
-import org.smartiscan.sdk.weather.WeatherContract
 import org.smartiscan.ui.Design
 import org.smartiscan.ui.Fonts
 import org.smartiscan.ui.PageBackground
@@ -50,7 +53,11 @@ class CalendarActivity : Activity() {
     private var previous = CalendarMode.MONTH
     private var events = emptyList<EventRecord>()
     private var calendars = emptyList<CalendarInfo>()
-    private var weather: String? = null
+    private var forecast = emptyMap<LocalDate, String>()
+    private val weather get() = forecast[selected]
+    private val weatherObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
+        override fun onChange(selfChange: Boolean) { if (mainMode) refreshData() }
+    }
     private var generation = 0
     private var searchText = ""
     private var searching = false
@@ -110,9 +117,24 @@ class CalendarActivity : Activity() {
         if(!canWrite()) requestPermissions(arrayOf(Manifest.permission.READ_CALENDAR,Manifest.permission.WRITE_CALENDAR),70)
     }
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); pending=intent; dispatch() }
-    override fun onStart() { super.onStart(); themes.addListener(mainExecutor,listener); render(); refreshData() }
+    override fun onStart() {
+        super.onStart()
+        themes.addListener(mainExecutor,listener)
+        executor.execute {
+            // The weather package can be omitted by the product configuration.
+            runCatching {
+                contentResolver.registerContentObserver(CalendarWeather.uri, false, weatherObserver)
+                contentResolver.registerContentObserver(Settings.Secure.getUriFor(CalendarWeather.UNIT), false, weatherObserver)
+            }
+        }
+        render(); refreshData()
+    }
     override fun onResume() { super.onResume(); dispatch() }
-    override fun onStop() { generation++; themes.removeListener(listener); super.onStop() }
+    override fun onStop() {
+        generation++; themes.removeListener(listener)
+        executor.execute { contentResolver.unregisterContentObserver(weatherObserver) }
+        super.onStop()
+    }
     override fun onSaveInstanceState(state: Bundle) {
         state.putInt("tab",listTab); state.putBoolean("searching",searching); state.putString("query",searchText)
         state.putLong("exportId",exportId)
@@ -193,7 +215,6 @@ class CalendarActivity : Activity() {
     private fun finishTurn(date:LocalDate) {
         selected=date
         events=emptyList()
-        weather=null
         updateAgenda()
         refreshData()
     }
@@ -218,16 +239,12 @@ class CalendarActivity : Activity() {
                     CalendarMode.LIST -> if(query.isBlank()) repository.eventsBetween(date.minusDays(365),date.plusDays(366),tz) else repository.searchEvents(query)
                     else -> emptyList()
                 }
-                val forecast=if(date==LocalDate.now(tz) && prefs.getBoolean("weather",true)) runCatching {
-                    contentResolver.query(WeatherContract.CURRENT_URI,arrayOf(WeatherContract.COLUMN_CITY,WeatherContract.COLUMN_TEMP_CELSIUS),null,null,null)?.use {
-                        if(it.moveToFirst() && !it.isNull(1)) it.getString(0)+"  "+it.getString(1)+"℃" else null
-                    }
-                }.getOrNull() else null
+                val forecast = if (prefs.getBoolean("weather", true)) CalendarWeather.read(contentResolver) else emptyMap()
                 Triple(accounts,items,forecast)
             }
             mainExecutor.execute {
                 if(ticket==generation && !isDestroyed && !isFinishing) loaded.onSuccess {
-                    calendars=it.first; events=it.second; weather=it.third
+                    calendars=it.first; events=it.second; this.forecast=it.third
                     if (calendarBody != null) updateAgenda() else render()
                 }.onFailure { message("无法读取日历") }
             }
@@ -606,7 +623,7 @@ class CalendarActivity : Activity() {
             for((name,value) in listOf("起始时间" to start,"终止时间" to finish)) {
                 box(ListItemText(context).apply {
                     setTitle(name); getTitleView().setTextSize(TypedValue.COMPLEX_UNIT_PX,Design.textPx(context,45f))
-                    val forecast=weather?.takeIf { value.toLocalDate()==selected && selected==LocalDate.now(zone) }
+                    val forecast=forecast[value.toLocalDate()]
                     setSubtitle(value.format(fmt)+if(forecast==null) "" else "\n$forecast")
                     getSubtitleView().apply {
                         maxLines=2; gravity=Gravity.END; setPadding(0,0,px(5),0); setTextColor(0xff5079d9.toInt())
@@ -1184,7 +1201,7 @@ class CalendarActivity : Activity() {
             fun redraw() {
                 val fmt=DateTimeFormatter.ofPattern(if(allDay.isChecked) "yyyy年M月d日 E" else "yyyy年M月d日 E ah:mm",java.util.Locale.CHINA)
                 fun dateValue(value: LocalDateTime): String {
-                    val current = weather?.takeIf { value.toLocalDate()==selected && selected==LocalDate.now(zone) }
+                    val current = forecast[value.toLocalDate()]
                     return value.format(fmt) + if (current==null) "" else "\n$current"
                 }
                 startButton.setSubtitle(dateValue(start))
