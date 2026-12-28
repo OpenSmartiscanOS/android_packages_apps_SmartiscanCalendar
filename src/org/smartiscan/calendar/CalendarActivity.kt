@@ -1276,22 +1276,38 @@ class CalendarActivity : Activity() {
                 val extra=column().apply {
                     val stop=valueLabel().apply {
                         setTitle("停止重复"); setSubtitle(stopLabel()); isEnabled=current!=0
+                        if (!isEnabled) {
+                            getSubtitleView().setTextColor(0x7f6c8cd5)
+                            getSubtitleView().alpha=.5f
+                        }
                     }
+                    val reset=ListItemText(context).apply {
+                        setTitle("重置停止时间")
+                        setArrowVisible(false)
+                        getTitleView().apply {
+                            gravity=Gravity.CENTER
+                            layoutParams.width=px(930)
+                            setTextSize(TypedValue.COMPLEX_UNIT_PX,Design.textPx(context,45f))
+                        }
+                    }
+                    fun updateReset() {
+                        reset.isEnabled=current!=0 && (until!=null || rule?.contains("UNTIL=")==true || rule?.contains("COUNT=")==true)
+                    }
+                    updateReset()
                     fun setCutoff(date:LocalDate?) {
                         until=date; changed=true
                         rule=rule?.split(';')?.filterNot { it.startsWith("COUNT=") || it.startsWith("UNTIL=") }?.joinToString(";")
-                        stop.setSubtitle(stopLabel()); redraw()
+                        stop.setSubtitle(stopLabel()); updateReset(); redraw()
                     }
                     stop.setOnClickListener {
                         AlertDialog.Builder(context).setItems(arrayOf("无","设置停止时间")) { _,i ->
                             if(i==0) setCutoff(null) else pick(start,true) { setCutoff(it.toLocalDate()) }
                         }.show()
                     }
+                    reset.setOnClickListener { setCutoff(null) }
                     box(stop,150,35)
-                    box(label("重置停止时间",42).apply {
-                        background=panel(); isEnabled=current!=0; setOnClickListener { setCutoff(null) }
-                    },150)
-                    if(current==0) alpha=.4f
+                    box(reset,150)
+                    groupRows()
                 }
                 choicePage("重复",options,current,true,extra) { i,dialog ->
                     if(i==7) customRepeat(rule) {
