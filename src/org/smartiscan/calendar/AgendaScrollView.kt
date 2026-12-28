@@ -13,6 +13,9 @@ internal class AgendaScrollView(context: Context) : ScrollView(context) {
     private val slop = ViewConfiguration.get(context).scaledTouchSlop
     private var downX = 0f
     private var downY = 0f
+    private var firstMove = false
+    private var dragging = false
+    private var lastY = 0
     private val cards get() = getChildAt(0)
 
     init {
@@ -22,13 +25,38 @@ internal class AgendaScrollView(context: Context) : ScrollView(context) {
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+        val action = event.actionMasked
+        if (action == MotionEvent.ACTION_DOWN) {
             cards.animate().cancel()
             downX = event.x
             downY = event.y
+            firstMove = true
+            dragging = false
         }
-        val handled = super.dispatchTouchEvent(event)
-        if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+        // AbsListView uses a smaller threshold only on the first MOVE. A short
+        // agenda has no native scroll range, so handle its drag here and cancel
+        // any pending row click as soon as vertical movement wins.
+        if (action == MotionEvent.ACTION_MOVE && event.pointerCount == 1 && cards.height <= height) {
+            val threshold = if (firstMove) (slop * .6f).toInt() else slop
+            firstMove = false
+            val travel = event.y - downY
+            if (!dragging && abs(travel) > maxOf(threshold.toFloat(), abs(event.x - downX))) {
+                val cancel = MotionEvent.obtain(event)
+                cancel.action = MotionEvent.ACTION_CANCEL
+                super.dispatchTouchEvent(cancel)
+                cancel.recycle()
+                dragging = true
+                lastY = downY.toInt() + if (travel > 0) threshold else -threshold
+            }
+            if (dragging) {
+                val y = event.y.toInt()
+                overScrollBy(0, lastY - y, 0, 0, 0, 0, 0, height, true)
+                lastY = y
+            }
+        }
+        val handled = dragging || super.dispatchTouchEvent(event)
+        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+            dragging = false
             val distance = abs(cards.translationY)
             if (distance > 0f) {
                 cards.animate().translationY(0f).setInterpolator(DecelerateInterpolator(2f))
@@ -36,22 +64,6 @@ internal class AgendaScrollView(context: Context) : ScrollView(context) {
             }
         }
         return handled
-    }
-
-    override fun onInterceptTouchEvent(event: MotionEvent): Boolean {
-        if (cards.height > height) return super.onInterceptTouchEvent(event)
-        // A short list normally never intercepts. Cancel a row click for vertical
-        // drags and give ScrollView a starting pointer when it takes over.
-        if (event.actionMasked == MotionEvent.ACTION_MOVE && event.pointerCount == 1 &&
-            abs(event.y - downY) > maxOf(slop.toFloat(), abs(event.x - downX))) {
-            val start = MotionEvent.obtain(event)
-            start.action = MotionEvent.ACTION_DOWN
-            start.setLocation(downX, downY)
-            super.onTouchEvent(start)
-            start.recycle()
-            return true
-        }
-        return false
     }
 
     override fun overScrollBy(dx: Int, dy: Int, x: Int, y: Int, rangeX: Int, rangeY: Int,
@@ -62,6 +74,9 @@ internal class AgendaScrollView(context: Context) : ScrollView(context) {
         // A11 ViewSmtEx resists outward motion only. On reversal first consume
         // the displaced distance, then scroll normally through the remaining rows.
         val delta = when {
+            // With no scrollable rows the crossing MOVE stops at rest. A
+            // subsequent MOVE may pull the cards out on the opposite side.
+            rangeY == 0 && offset * dy < 0f && abs(dy) > distance -> -offset.toInt()
             offset * dy <= 0f -> dy
             distance < height * .5f -> (dy * height.toFloat() / (height + 12 * distance)).toInt()
             distance < height * .67f -> (dy * height.toFloat() / (height + 20 * distance)).toInt()
