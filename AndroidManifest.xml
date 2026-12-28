@@ -1,5 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.smartiscan.calendar">
     <permission android:name="org.smartiscan.permission.READ_HOLIDAYS" android:protectionLevel="signature|privileged" />
+    <uses-permission android:name="org.smartiscan.permission.READ_WEATHER" />
     <uses-permission android:name="android.permission.READ_CALENDAR" />
     <uses-permission android:name="android.permission.WRITE_CALENDAR" />
     <uses-permission android:name="android.permission.READ_CONTACTS" />
