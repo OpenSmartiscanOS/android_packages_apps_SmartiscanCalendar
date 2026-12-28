@@ -91,8 +91,10 @@ internal class MonthGrid(context: Context, selected: LocalDate, weekStart: Local
                     background=when {
                         active && date==now -> theme.getDrawable("app.calendar.calendar_month_view_today_focused")
                         active -> theme.getDrawable("app.calendar.calendar_month_view_day_focused")
+                        date == now -> theme.getDrawable("app.calendar.calendar_month_view_day_unfocused")
                         else -> null
                     }
+                    val highlighted = active || (date == now && background != null)
                     // A11 monthbyweek_h/v extend the nine-patch past the cell's clip bounds.
                     background=background?.let { android.graphics.drawable.InsetDrawable(it,-px(3),-px(4),-px(3),-px(4)) }
                     if(background==null) background=GradientDrawable().apply {
@@ -102,18 +104,18 @@ internal class MonthGrid(context: Context, selected: LocalDate, weekStart: Local
                     }
                     setPadding(0,0,0,0); contentDescription=date.toString()+" 周"+"一二三四五六日"[date.dayOfWeek.value-1]+" "+subtitle+marker+if(date==now) " 今天" else ""; isSelected=active
                     fun add(v:View,x:Int,y:Int,w:Int,h:Int)=addView(v,FrameLayout.LayoutParams(px(w),px(h)).apply { leftMargin=px(x); topMargin=px(y) })
-                    if(marker!="") add(label(marker,21f,if(active)Color.WHITE else if(marker=="休")rest else work),6,5,34,34)
+                    if(marker!="") add(label(marker,21f,if(highlighted)Color.WHITE else if(marker=="休")rest else work),6,5,34,34)
                     if(date in marked) {
-                        val image=theme.getDrawable(if(active) "app.calendar.event_dot_focused" else "app.calendar.event_dot")
+                        val image=theme.getDrawable(if(highlighted) "app.calendar.event_dot_focused" else "app.calendar.event_dot")
                         val dot=if(image!=null) ImageView(context).apply { setImageDrawable(image) }
-                            else label("●",16f,if(active)Color.WHITE else Color.RED)
+                            else label("●",16f,if(highlighted)Color.WHITE else Color.RED)
                         add(dot,115,12,18,18)
                     }
-                    add(label(date.dayOfMonth.toString(),48f,if(active)Color.WHITE else if(current)ink else faded).apply {
-                        paint.isFakeBoldText=active
+                    add(label(date.dayOfMonth.toString(),48f,if(highlighted)Color.WHITE else if(current)ink else faded).apply {
+                        paint.isFakeBoldText=highlighted
                         if(date.dayOfMonth>=10) letterSpacing=-.02f
                     },if(date.dayOfMonth>=10)0 else 1,41,146,63)
-                    add(label(subtitle,18f,if(active)Color.WHITE else if(current)lunarInk else faded).apply {
+                    add(label(subtitle,18f,if(highlighted)Color.WHITE else if(current)lunarInk else faded).apply {
                         typeface=Fonts.typeface(context,Fonts.WEIGHT_BOLD)
                     },1,106,146,34)
                     if(date.year in 1900..2050) {
