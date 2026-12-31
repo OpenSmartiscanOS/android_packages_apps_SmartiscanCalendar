@@ -953,6 +953,56 @@ class CalendarActivity : Activity() {
         dialog=subpage(name,ScrollView(this).apply { addView(body) })
     }
 
+    private fun timedReminderCaption(minutes: Int?): String = when {
+        minutes == null -> "无"
+        minutes == 0 -> "任务发生时"
+        minutes < 0 -> "${-minutes} 分钟后"
+        minutes % 10080 == 0 -> "${minutes / 10080} 周前"
+        minutes % 1440 == 0 -> "${minutes / 1440} 天前"
+        minutes % 60 == 0 -> "${minutes / 60} 小时前"
+        else -> "$minutes 分钟前"
+    }
+
+    private fun allDayReminderPage(initial: Int?, onReturn: (Int?) -> Unit) {
+        val choice = CalendarReminderChoice(initial)
+        val use24Hours = android.text.format.DateFormat.is24HourFormat(this)
+        val row = ListItemText(this).apply {
+            setTitle("提醒时间")
+            groupPosition = GroupPosition.SINGLE
+            getSubtitleView().setTextColor(android.content.res.ColorStateList(
+                arrayOf(intArrayOf(-android.R.attr.state_enabled),
+                    intArrayOf(android.R.attr.state_pressed), intArrayOf()),
+                intArrayOf(0x7f6c8cd5, Color.WHITE, 0xff5079d9.toInt())
+            ))
+        }
+        val options = choice.choices.map { name -> ListItemCheck(this).apply { setTitle(name) } }
+        fun renderChoice() {
+            options.forEachIndexed { i, view -> view.isChecked = i == choice.selected }
+            row.isEnabled = choice.canSetTime
+            row.setSubtitle(choice.formattedTime(use24Hours))
+        }
+        val body = column().apply {
+            options.forEachIndexed { i, option ->
+                option.setOnClickListener { choice.select(i); renderChoice() }
+                box(option, 150, if (i == 0) 35 else 0)
+            }
+            box(row, 150, 35)
+            groupRows()
+        }
+        row.setOnClickListener {
+            ReminderTimeDialog(this, object : ReminderTimeDialog.OnTimeSetListener {
+                override fun onTimeSet(view: org.smartiscan.ui.widget.TimePicker, hourOfDay: Int, minute: Int) {
+                    choice.setTime(hourOfDay, minute)
+                    renderChoice()
+                }
+            }, choice.time.hour, choice.time.minute, use24Hours).apply { setTitle("提醒时间") }.show()
+        }
+        renderChoice()
+        subpage("提醒", ScrollView(this).apply { addView(body) }).setOnDismissListener {
+            if (!isFinishing && !isDestroyed && choice.minutes != initial) onReturn(choice.minutes)
+        }
+    }
+
     private fun offsetLabel(zone:ZoneId,at:LocalDateTime):String {
         val minutes=zone.rules.getOffset(at).totalSeconds/60
         val magnitude=kotlin.math.abs(minutes)
@@ -1346,7 +1396,9 @@ class CalendarActivity : Activity() {
                 zoneButton.setSubtitle(offsetLabel(tz,start)); zoneButton.visibility=if(allDay.isChecked)View.GONE else View.VISIBLE
                 val cadence=rule?.substringBefore(";UNTIL=")?.substringBefore(";COUNT=")
                 repeat.setSubtitle(if(lunar) "每农历年" else names.getOrNull(rules.indexOf(cadence)) ?: "自定义重复周期")
-                reminder.getSubtitleView().text=if(reminders.isEmpty()) "无" else reminders.joinToString { if(it==0) "发生时" else if(it<0) "当天 "+LocalTime.MIDNIGHT.plusMinutes(-it.toLong()) else "提前 "+it+" 分钟" }
+                val first = reminders.firstOrNull()
+                reminder.setSubtitle(if (allDay.isChecked) CalendarReminderChoice.caption(first)
+                    else if (first == 0) "发生时" else timedReminderCaption(first))
             }
             fun pick(value:LocalDateTime,onlyDate:Boolean=allDay.isChecked,done:(LocalDateTime)->Unit) {
                 DatePickerDialog(this,{_,y,m,d->
@@ -1375,39 +1427,21 @@ class CalendarActivity : Activity() {
             }
             zoneButton.setOnClickListener { selectZone(tz,start) { tz=it; redraw() } }
             reminder.setOnClickListener {
-                val daily=allDay.isChecked
-                val values=if(daily) listOf(null,-540,900,2340,9540) else listOf(null,0,5,15,30,60,120,1440,2880,10080)
-                val labels=if(daily) listOf("无","任务发生当天","1 天前","2 天前","1 周前") else listOf("无","任务发生时","5 分钟前","15 分钟前","30 分钟前","1 小时前","2 小时前","1 天前","2 天前","1 周前")
-                val current=reminders.firstOrNull()
-                val lead=listOf(0,1,2,7)
-                val day=if(current==null) null else lead.firstOrNull { current in (it*1440-1439)..(it*1440) }
-                var minute=if(current!=null && day!=null) day*1440-current else 540
-                val extra=if(!daily) null else column().apply {
-                    val format=DateTimeFormatter.ofPattern("ah:mm",java.util.Locale.CHINA)
-                    val row=ListItemText(context).apply {
-                        setTitle("提醒时间")
-                        setSubtitle(LocalTime.MIDNIGHT.plusMinutes(minute.toLong()).format(format))
-                        getSubtitleView().setTextColor(0xff5079d9.toInt())
-                        groupPosition=GroupPosition.SINGLE
-                        isEnabled=day!=null
+                val current = reminders.firstOrNull()
+                if (allDay.isChecked) {
+                    allDayReminderPage(current) { minutes ->
+                        reminders = listOfNotNull(minutes)
+                        redraw()
                     }
-                    if(day!=null) row.setOnClickListener {
-                        ReminderTimeDialog(context,object: ReminderTimeDialog.OnTimeSetListener {
-                            override fun onTimeSet(view:org.smartiscan.ui.widget.TimePicker,hourOfDay:Int,minuteOfHour:Int) {
-                                minute=hourOfDay*60+minuteOfHour
-                                reminders=listOf(day*1440-minute)
-                                row.setSubtitle(LocalTime.of(hourOfDay,minuteOfHour).format(format))
-                                redraw()
-                            }
-                        },minute/60,minute%60,false).apply { setTitle("提醒时间") }.show()
+                } else {
+                    val presets = listOf(null, 0, 5, 15, 30, 60, 120, 1440, 2880, 10080)
+                    val values = if (current in presets) presets else presets + current
+                    val labels = values.map(::timedReminderCaption)
+                    choicePage("提醒", labels, values.indexOf(current)) { i, dialog ->
+                        dialog.dismiss()
+                        if (values[i] != current) reminders = listOfNotNull(values[i])
+                        redraw()
                     }
-                    box(row,150,35)
-                    if(day==null) alpha=.4f
-                }
-                val checked=if(daily && day!=null) lead.indexOf(day)+1 else values.indexOf(current)
-                choicePage("提醒",labels,checked,extra=extra) { i,dialog ->
-                    dialog.dismiss()
-                    reminders=if(daily && i>0) listOf(lead[i-1]*1440-minute) else listOfNotNull(values[i]); redraw()
                 }
             }
             repeat.setOnClickListener {

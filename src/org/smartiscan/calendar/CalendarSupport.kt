@@ -57,10 +57,10 @@ object CalendarReminderScheduler {
             val end=now+46*DAY_MS
             for(e in repo.queryInstances(now-2*DAY_MS,end,true)) {
                 if(e.calendarId !in local) continue
-                val start=if(e.allDay) e.date(zone).atStartOfDay(zone).toInstant().toEpochMilli() else e.beginMillis
                 for(m in minutes.getOrPut(e.id) { repo.localMinutes(e.id) }) {
                     val key=""+e.id+"/"+e.beginMillis+"/"+m
-                    val trigger=start-m*60000L
+                    val trigger = if (e.allDay) CalendarReminderChoice.triggerAt(e.date(zone), m, zone)
+                        else e.beginMillis - m * 60000L
                     val saved=old[key] as? Long
                     if(saved!=null && saved<0) {
                         if(-saved>=now-6*3600000) triggers[key]=saved
