@@ -474,8 +474,8 @@ class CalendarActivity : Activity() {
             addView(pages, MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
             // full_month_by_week keeps the grid and shadow fixed above the agenda.
             val cards=column().apply {
-                weather?.let { box(label(it,32).apply { background=panel() },120,30) }
-                today.forEachIndexed { i,item -> box(eventRow(item),120,if(i==0 && weather==null)30 else 14) }
+                weather?.let { box(label(it,32).apply { background=panel() },120,agendaTopMargin(true)) }
+                today.forEachIndexed { i,item -> box(eventRow(item),120,agendaTopMargin(i==0 && weather==null)) }
                 val lunar=lunarDate(selected)
                 if(showLunar && lunar!=null) {
                     val animal="鼠牛虎兔龙蛇马羊猴鸡狗猪"[Math.floorMod(lunar.year-4,12)]
@@ -486,7 +486,7 @@ class CalendarActivity : Activity() {
                         place(ImageView(context).apply { setImageDrawable(themes.getDrawable("app.calendar.lunar")) },40,40,40,40)
                         place(label(lunar.monthName+lunar.dayName,30).apply { gravity=Gravity.CENTER_VERTICAL },120,24,870,41)
                         place(label(text,20,0xff999999.toInt()).apply { gravity=Gravity.CENTER_VERTICAL },120,68,870,28)
-                    },120,if(weather==null && today.isEmpty())30 else 14)
+                    },120,agendaTopMargin(weather==null && today.isEmpty()))
                 }
             }
             addView(FrameLayout(context).apply {
