@@ -277,9 +277,16 @@ class CalendarRepository(context: Context) {
         if(drafts.any { it.remindersMinutes.isNotEmpty() }) remindersChanged()
         return ids
     }
-    fun updateEvent(id:Long,draft:EventDraft):Int {
+    fun updateEvent(id:Long,draft:EventDraft):Int { saveEvent(id,draft);return 1 }
+    fun saveEvent(id:Long,draft:EventDraft):Long = synchronized(calendarLock) {
         val old=checkNotNull(event(id));val cal=writable(old.calendarId)
-        require(old.calendarId==draft.calendarId)
+        if(old.calendarId!=draft.calendarId || (old.repeats && !draft.repeats)) {
+            val target=writable(draft.calendarId)
+            val result=CalendarEventMove(resolver).move(id,draft,draft.values(),cal,target)
+            moveMarks(cal.id,target.id,result)
+            remindersChanged()
+            return@synchronized result.eventId
+        }
         val values=draft.values().apply { remove(E.CALENDAR_ID) }
         val assign=cal.owned && draft.repeats && old.syncId==null
         if(assign) values.put(E._SYNC_ID,"series:"+UUID.randomUUID())
@@ -288,13 +295,31 @@ class CalendarRepository(context: Context) {
         ops.children(draft,cal.local,id,replace=true)
         apply(ops)
         if(old.hasAlarm || draft.remindersMinutes.isNotEmpty()) remindersChanged()
-        return 1
+        id
+    }
+    private fun moveMarks(source:Long,target:Long,result:CalendarMoveResult) {
+        val changes=CalendarMovePolicy.markChanges(prefs.all,source,target,result.ids,result.instanceBegin)
+        val removed=CalendarMovePolicy.removedMarkKeys(prefs.all,source,result.removedIds)
+        if(changes.isEmpty() && removed.isEmpty()) return
+        val edit=prefs.edit()
+        for(key in removed) edit.remove(key)
+        for((key,value) in changes) if(value==null) edit.remove(key) else edit.putBoolean(key,value)
+        edit.apply()
     }
     fun replaceRecurringInstance(instance:EventRecord,draft:EventDraft):Long = exception(instance,draft,false)
     fun deleteRecurringInstance(instance:EventRecord):Long = exception(instance,instance.draft(),true)
     private fun exception(instance:EventRecord,draft:EventDraft,cancel:Boolean):Long {
-        require(instance.repeats && draft.calendarId==instance.calendarId)
+        require(instance.repeats)
         val cal=writable(instance.calendarId)
+        if(draft.calendarId!=instance.calendarId) {
+            require(!cancel)
+            val target=writable(draft.calendarId)
+            val single=draft.copy(recurrenceRule=null,rdate=null,exdate=null,source=null)
+            val result=CalendarEventMove(resolver).moveInstance(instance,single,single.values(),cal,target)
+            moveMarks(cal.id,target.id,result)
+            remindersChanged()
+            return result.eventId
+        }
         val parent=checkNotNull(event(instance.id))
         val single=draft.copy(recurrenceRule=null,rdate=null,exdate=null,source=null,remindersMinutes=if(cancel) emptyList() else draft.remindersMinutes)
         val values=single.values().apply {

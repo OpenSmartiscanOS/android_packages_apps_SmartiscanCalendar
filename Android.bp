@@ -35,6 +35,7 @@ android_test {
     name: "SmartiscanCalendarTests",
     srcs: ["tests/*.kt"],
     manifest: "tests/AndroidManifest.xml",
+    resource_dirs: ["tests/res"],
     instrumentation_for: "SmartiscanCalendar",
     platform_apis: true,
     min_sdk_version: "36",

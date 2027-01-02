@@ -1518,7 +1518,7 @@ class CalendarActivity : Activity() {
             val accountLabel = label(account.caption,45).apply {
                 paint.isFakeBoldText=true; maxLines=1; ellipsize=android.text.TextUtils.TruncateAt.END
                 translationY = -px(1).toFloat()
-                if(item==null) translationX=px(7).toFloat()
+                translationX=px(7).toFloat()
             }
             top.place(FrameLayout(this).apply {
                 addView(accountLabel,FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,MATCH_PARENT,Gravity.CENTER))
@@ -1526,6 +1526,7 @@ class CalendarActivity : Activity() {
             root.addView(top,MATCH_PARENT,px(120))
             val markKey=item?.let { tag(it,"star") }
             var starred=markKey!=null && prefs.getBoolean(markKey,false)
+            var refreshAccountStar:()->Unit = {}
             val form=column().apply {
                 val field=FrameLayout(context).apply {
                     background=themes.getDrawable("widget.edittext.bg") ?: panel()
@@ -1567,7 +1568,13 @@ class CalendarActivity : Activity() {
                 title.imeOptions=android.view.inputmethod.EditorInfo.IME_ACTION_NEXT
                 field.place(title,130,31,765,52)
                 field.place(View(context).apply { setBackgroundColor(0xffeeeeee.toInt()) },925,7,2,100)
-                field.place(starButton({ account.color },{ starred }) { starred=!starred },927,24,93,65)
+                val starHost=FrameLayout(context)
+                refreshAccountStar = {
+                    starHost.removeAllViews()
+                    starHost.addView(starButton({ account.color },{ starred }) { starred=!starred },MATCH_PARENT,MATCH_PARENT)
+                }
+                refreshAccountStar()
+                field.place(starHost,927,24,93,65)
                 box(field,114,30)
                 val tip=LinearLayout(context).apply {
                     gravity=Gravity.CENTER
@@ -1622,7 +1629,7 @@ class CalendarActivity : Activity() {
                 account = cal
                 id = cal.id
                 accountLabel.text = cal.caption
-                val arrow=if(item==null) object : android.graphics.drawable.ShapeDrawable() {
+                val arrow=object : android.graphics.drawable.ShapeDrawable() {
                     override fun draw(canvas:android.graphics.Canvas) {
                         paint.color=0xff999999.toInt()
                         paint.strokeWidth=px(5).toFloat()
@@ -1630,11 +1637,11 @@ class CalendarActivity : Activity() {
                         canvas.drawLine(x-px(11),y-px(5),x,y+px(5),paint)
                         canvas.drawLine(x,y+px(5),x+px(11),y-px(5),paint)
                     }
-                }.apply { intrinsicWidth=px(35); intrinsicHeight=px(20) } else null
+                }.apply { intrinsicWidth=px(35); intrinsicHeight=px(20) }
                 accountLabel.setCompoundDrawablesWithIntrinsicBounds(dot(cal.color),null,arrow,null)
                 accountLabel.compoundDrawablePadding = px(15)
+                refreshAccountStar()
                 guests?.visibility = if(cal.local) View.GONE else View.VISIBLE
-                if (cal.local) guests?.text?.clear()
             }
             selectAccount(initialAccount)
             if (item == null) dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN)
@@ -1645,18 +1652,16 @@ class CalendarActivity : Activity() {
             if (item != null) {
                 title.post { dialog.window?.insetsController?.show(WindowInsets.Type.ime()) }
             }
-            if (item == null) {
-                fun choose(first: Boolean) {
-                    accountMenu("请选择将任务保存至", options) { picked ->
-                        selectAccount(picked)
-                        if (first && !prefs.getBoolean("accountChosen",false)) {
-                            prefs.edit().putLong("defaultCalendar",picked.id).putBoolean("accountChosen",true).apply()
-                        }
+            fun choose(first: Boolean) {
+                accountMenu("请选择将任务保存至", options) { picked ->
+                    selectAccount(picked)
+                    if (first && !prefs.getBoolean("accountChosen",false)) {
+                        prefs.edit().putLong("defaultCalendar",picked.id).putBoolean("accountChosen",true).apply()
                     }
                 }
-                accountLabel.setOnClickListener { choose(false) }
-                if (ask) choose(true)
             }
+            accountLabel.setOnClickListener { if(!saving) choose(false) }
+            if (ask) choose(true)
             cancel.setOnClickListener { dialog.dismiss() }
             save.setOnClickListener {
                 val text=title.text.toString().trim()
@@ -1677,21 +1682,24 @@ class CalendarActivity : Activity() {
                     attendees=invitees,uid=item?.uid,rdate=item?.rdate.takeUnless { changed || single },exdate=item?.exdate.takeUnless { changed || single },source=item?.source.takeUnless { changed || single })
                 val draft=if(lunar) runCatching { LunarYears.expand(base,checkNotNull(lunarDate(start.toLocalDate())),cutoff) }.getOrNull() else base
                 if(draft==null) { message("该日期无法按农历重复"); return@setOnClickListener }
-                saving=true; validateTitle()
+                saving=true; validateTitle(); accountLabel.isEnabled=false; cancel.isEnabled=false
                 executor.execute {
                     val saved=runCatching {
                         when {
                             item==null -> repository.insertEvent(draft)
                             single -> repository.replaceRecurringInstance(item,draft)
-                            else -> { repository.updateEvent(item.id,draft); item.id }
+                            else -> repository.saveEvent(item.id,draft)
                         }
                     }
                     mainExecutor.execute {
                         if(isDestroyed || isFinishing) return@execute
-                        saving=false; validateTitle()
+                        saving=false; validateTitle(); accountLabel.isEnabled=true; cancel.isEnabled=true
                         if(saved.isSuccess) {
-                            val key="star/"+id+"/"+saved.getOrThrow()+if(draft.repeats) "/"+from else ""
-                            if(starred) prefs.edit().putBoolean(key,true).apply() else prefs.edit().remove(key).apply()
+                            val key="star/"+draft.calendarId+"/"+saved.getOrThrow()+if(draft.repeats) "/"+from else ""
+                            val edit=prefs.edit()
+                            if(markKey!=null && markKey!=key) edit.remove(markKey)
+                            if(starred) edit.putBoolean(key,true) else edit.remove(key)
+                            edit.apply()
                             dialog.dismiss(); selected=from.inZone(if(day)ZoneOffset.UTC else zone).toLocalDate(); refreshData()
                             if(reminders.isNotEmpty() && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)
                                 requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS),73)
@@ -1701,8 +1709,10 @@ class CalendarActivity : Activity() {
             }
         }
         if (item != null) runTask({
-            repository.listCalendars(true).first { it.id==item.calendarId && it.writable && !it.managed } to repository.remindersForEvent(item.id)
-        }) { (account,minutes) -> open(account,minutes) }
+            val available=repository.listCalendars(true).filter { it.writable && !it.managed }
+            val account=available.first { it.id==item.calendarId }
+            Triple(account,repository.remindersForEvent(item.id),available.filter { it.visible || it.id==account.id })
+        }) { (account,minutes,options) -> open(account,minutes,options) }
         else {
             val defaults=listOfNotNull(listOf(null,5,15,30).getOrNull(prefs.getInt("default_reminder",0)))
             runTask({

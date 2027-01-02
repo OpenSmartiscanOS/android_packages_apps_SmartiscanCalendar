@@ -1,0 +1,1 @@
+<sync-adapter xmlns:android="http://schemas.android.com/apk/res/android" android:contentAuthority="com.android.calendar" android:accountType="org.smartiscan.calendar.tests.fixture" android:userVisible="false" android:supportsUploading="false" android:isAlwaysSyncable="false" android:allowParallelSyncs="false" />

@@ -1,0 +1,1 @@
+<account-authenticator xmlns:android="http://schemas.android.com/apk/res/android" android:accountType="org.smartiscan.calendar.tests.fixture" android:label="@string/p43_account_label" />
